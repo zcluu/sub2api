@@ -366,6 +366,8 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 
 	usage := &OpenAIUsage{}
 	imageCounter := newOpenAIImageOutputCounter()
+	searchCounter := 0
+	streamSearchSeen := make(map[string]struct{})
 	var firstTokenMs *int
 	responseID := ""
 	var finalResponse []byte
@@ -668,6 +670,8 @@ readLoop:
 			parseOpenAIWSResponseUsageFromCompletedEvent(message, usage)
 		}
 		imageCounter.AddSSEData(message)
+		searchCounter += countNativeSearchCallsInSSEDataDedup(message, streamSearchSeen, nativeSearchItemMatcherForAccount(account))
+		searchCounter = grokSearchCountWithTerminalUsage(searchCounter, message)
 
 		if eventType == "error" || eventType == "response.failed" {
 			markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage)
@@ -856,6 +860,9 @@ readLoop:
 	result := resultWithUsage()
 	result.ImageCount = imageCounter.Count()
 	result.ImageOutputSizes = imageCounter.Sizes()
+	if searchCounter > 0 {
+		result.SearchCount = searchCounter
+	}
 	return result, nil
 }
 

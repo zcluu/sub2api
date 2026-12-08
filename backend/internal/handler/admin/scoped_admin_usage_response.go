@@ -40,6 +40,8 @@ func scopedAdminUsageLogResponse(record *service.UsageLog) gin.H {
 		"output_cost":                  usage.OutputCost,
 		"cache_creation_cost":          usage.CacheCreationCost,
 		"cache_read_cost":              usage.CacheReadCost,
+		"search_count":                 usage.SearchCount,
+		"search_cost":                  usage.SearchCost,
 		"total_cost":                   usage.TotalCost,
 		"actual_cost":                  usage.ActualCost,
 		"rate_multiplier":              usage.RateMultiplier,

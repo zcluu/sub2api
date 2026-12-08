@@ -56,6 +56,7 @@ func TestCalculateOpenAIRecordUsageCostWebSearchPerCall(t *testing.T) {
 	require.Equal(t, string(BillingModePerRequest), cost.BillingMode)
 	require.InDelta(t, 0.01, cost.TotalCost, 1e-12)
 	require.InDelta(t, 0.02, cost.ActualCost, 1e-12)
+	require.InDelta(t, 0.01, cost.SearchCost, 1e-12, "search surcharge must be recorded separately for usage display")
 
 	// 分组配置单价 0.005
 	apiKey.Group.WebSearchPricePerCall = float64Ptr(0.005)
@@ -69,6 +70,22 @@ func TestCalculateOpenAIRecordUsageCostWebSearchPerCall(t *testing.T) {
 	result.WebSearchCalls = 0
 	_, err = svc.calculateOpenAIRecordUsageCost(context.Background(), result, apiKey, []string{"gpt-5.6-sol"}, 1.0, 1.0, 1.0, 1.0, UsageTokens{InputTokens: 10}, "", boolPtr(false), false, time.Time{})
 	require.Error(t, err)
+}
+
+func TestCalculateOpenAIRecordUsageCostSearchOnlyKeepsSearchCost(t *testing.T) {
+	t.Parallel()
+	svc := &OpenAIGatewayService{billingService: &BillingService{}}
+	groupID := int64(12)
+	apiKey := &APIKey{ID: 1, GroupID: &groupID, Group: &Group{ID: groupID, Platform: PlatformOpenAI}}
+	// Hosted web search on a request with no billable model: the surcharge is the
+	// only cost, and it must still be exposed as search_cost for the usage record.
+	result := &OpenAIForwardResult{Model: "gpt-5", SearchCount: 2}
+
+	cost, err := svc.calculateOpenAIRecordUsageCost(context.Background(), result, apiKey, nil, 1.0, 1.0, 1.0, 1.0, UsageTokens{}, "", boolPtr(false), false, time.Time{})
+	require.NoError(t, err)
+	require.NotNil(t, cost)
+	require.InDelta(t, 0.02, cost.TotalCost, 1e-12)
+	require.InDelta(t, 0.02, cost.SearchCost, 1e-12)
 }
 
 func TestAPIKeyService_SnapshotRoundTrip_PreservesWebSearchPricePerCall(t *testing.T) {

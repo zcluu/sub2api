@@ -162,10 +162,16 @@ type UsageLog struct {
 	ImageOutputTokens int
 	ImageOutputCost   float64
 
-	InputCost                 float64
-	OutputCost                float64
-	CacheCreationCost         float64
-	CacheReadCost             float64
+	InputCost         float64
+	OutputCost        float64
+	CacheCreationCost float64
+	CacheReadCost     float64
+	// SearchCount is the number of billed server-side web search calls
+	// (OpenAI hosted web search / Grok native search) on this request.
+	SearchCount int
+	// SearchCost is the base web search surcharge before the rate multiplier.
+	// It is already included in TotalCost / ActualCost.
+	SearchCost                float64
 	TotalCost                 float64
 	ActualCost                float64
 	RateMultiplier            float64
