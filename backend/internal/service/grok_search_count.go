@@ -8,6 +8,11 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+// nativeSearchItemMatcher decides whether one Responses output item is a
+// billable server-side search. Grok and OpenAI emit different item shapes, so
+// the caller picks the matcher that matches the upstream.
+type nativeSearchItemMatcher func(item gjson.Result) bool
+
 // countGrokNativeSearchCallsFromJSONBytes counts completed native search tool
 // calls in a Responses-style JSON body (output array or nested response.output).
 // Counts: web_search_call, x_search_call, tool_search_call, and function_call
@@ -17,6 +22,10 @@ import (
 // When usage.server_side_tool_usage_details is present, xAI's reported success
 // counts replace the item count (see grokSearchCountFromUsage).
 func countGrokNativeSearchCallsFromJSONBytes(body []byte) int {
+	return countNativeSearchCallsFromJSONBytes(body, isGrokNativeSearchOutputItem)
+}
+
+func countNativeSearchCallsFromJSONBytes(body []byte, match nativeSearchItemMatcher) int {
 	if len(body) == 0 || !gjson.ValidBytes(body) {
 		return 0
 	}
@@ -30,19 +39,23 @@ func countGrokNativeSearchCallsFromJSONBytes(body []byte) int {
 	// both copies; counting both would bill the same search twice. Prefer the
 	// canonical nested response when present and fall back to top-level output.
 	if nested := gjson.GetBytes(body, "response.output"); nested.IsArray() {
-		return countGrokNativeSearchCallsInOutputArray(nested)
+		return countNativeSearchCallsInOutputArray(nested, match)
 	}
-	return countGrokNativeSearchCallsInOutputArray(gjson.GetBytes(body, "output"))
+	return countNativeSearchCallsInOutputArray(gjson.GetBytes(body, "output"), match)
 }
 
 func countGrokNativeSearchCallsFromSSEBody(body string) int {
+	return countNativeSearchCallsFromSSEBody(body, isGrokNativeSearchOutputItem)
+}
+
+func countNativeSearchCallsFromSSEBody(body string, match nativeSearchItemMatcher) int {
 	if strings.TrimSpace(body) == "" {
 		return 0
 	}
 	seen := make(map[string]struct{})
 	total := 0
 	forEachOpenAISSEDataPayload(body, func(data []byte) {
-		total += countGrokNativeSearchCallsInSSEDataDedup(data, seen)
+		total += countNativeSearchCallsInSSEDataDedup(data, seen, match)
 		total = grokSearchCountWithTerminalUsage(total, data)
 	})
 	return total
@@ -88,7 +101,11 @@ func grokSearchCountWithTerminalUsage(total int, data []byte) int {
 // payload without cross-event dedup. Prefer countGrokNativeSearchCallsInSSEDataDedup
 // for live streams so item.done + response.completed do not double-bill.
 func countGrokNativeSearchCallsInSSEData(data []byte) int {
-	n, _ := countGrokNativeSearchCallsInSSEDataWithKeys(data)
+	return countNativeSearchCallsInSSEData(data, isGrokNativeSearchOutputItem)
+}
+
+func countNativeSearchCallsInSSEData(data []byte, match nativeSearchItemMatcher) int {
+	n, _ := countNativeSearchCallsInSSEDataWithKeys(data, match)
 	return n
 }
 
@@ -99,17 +116,21 @@ func countGrokNativeSearchCallsInSSEData(data []byte) int {
 // item.done + response.completed for the same tool still count once (never fall
 // back to raw multi-event n, which ~2× overbills).
 func countGrokNativeSearchCallsInSSEDataDedup(data []byte, seen map[string]struct{}) int {
+	return countNativeSearchCallsInSSEDataDedup(data, seen, isGrokNativeSearchOutputItem)
+}
+
+func countNativeSearchCallsInSSEDataDedup(data []byte, seen map[string]struct{}, match nativeSearchItemMatcher) int {
 	if seen == nil {
-		return countGrokNativeSearchCallsInSSEData(data)
+		return countNativeSearchCallsInSSEData(data, match)
 	}
-	n, keys := countGrokNativeSearchCallsInSSEDataWithKeys(data)
+	n, keys := countNativeSearchCallsInSSEDataWithKeys(data, match)
 	if n <= 0 {
 		return 0
 	}
 	// Prefer stable ids; fill gaps with synthetic keys so we never raw-add n.
 	if len(keys) < n {
 		// Rebuild keys for every item so unkeyed items still get a fingerprint.
-		keys = collectGrokNativeSearchCallKeys(data)
+		keys = collectNativeSearchCallKeys(data, match)
 	}
 	if len(keys) == 0 {
 		// True empty — should not happen when n>0; fail-closed to 0 extra bill.
@@ -151,7 +172,7 @@ func countGrokNativeSearchCallsInSSEDataDedup(data []byte, seen map[string]struc
 	return added
 }
 
-func collectGrokNativeSearchCallKeys(data []byte) []string {
+func collectNativeSearchCallKeys(data []byte, match nativeSearchItemMatcher) []string {
 	if len(data) == 0 || !gjson.ValidBytes(data) {
 		return nil
 	}
@@ -165,7 +186,7 @@ func collectGrokNativeSearchCallKeys(data []byte) []string {
 	var keys []string
 	syntheticOrdinals := make(map[string]int)
 	consider := func(item gjson.Result) {
-		if !isGrokNativeSearchOutputItem(item) {
+		if !match(item) {
 			return
 		}
 		key := firstNonEmpty(
@@ -197,13 +218,13 @@ func collectGrokNativeSearchCallKeys(data []byte) []string {
 		consider(item)
 		return true
 	})
-	if len(keys) == 0 && isGrokNativeSearchOutputItem(gjson.ParseBytes(data)) {
+	if len(keys) == 0 && match(gjson.ParseBytes(data)) {
 		consider(gjson.ParseBytes(data))
 	}
 	return keys
 }
 
-func countGrokNativeSearchCallsInSSEDataWithKeys(data []byte) (int, []string) {
+func countNativeSearchCallsInSSEDataWithKeys(data []byte, match nativeSearchItemMatcher) (int, []string) {
 	if len(data) == 0 || !gjson.ValidBytes(data) {
 		return 0, nil
 	}
@@ -217,7 +238,7 @@ func countGrokNativeSearchCallsInSSEDataWithKeys(data []byte) (int, []string) {
 	var keys []string
 	n := 0
 	consider := func(item gjson.Result) {
-		if !isGrokNativeSearchOutputItem(item) {
+		if !match(item) {
 			return
 		}
 		n++
@@ -243,19 +264,19 @@ func countGrokNativeSearchCallsInSSEDataWithKeys(data []byte) (int, []string) {
 		return true
 	})
 	// Bare output item event without nested item key.
-	if n == 0 && isGrokNativeSearchOutputItem(gjson.ParseBytes(data)) {
+	if n == 0 && match(gjson.ParseBytes(data)) {
 		consider(gjson.ParseBytes(data))
 	}
 	return n, keys
 }
 
-func countGrokNativeSearchCallsInOutputArray(output gjson.Result) int {
+func countNativeSearchCallsInOutputArray(output gjson.Result, match nativeSearchItemMatcher) int {
 	if !output.IsArray() {
 		return 0
 	}
 	count := 0
 	output.ForEach(func(_, item gjson.Result) bool {
-		if isGrokNativeSearchOutputItem(item) {
+		if match(item) {
 			count++
 		}
 		return true
@@ -280,4 +301,23 @@ func isGrokNativeSearchOutputItem(item gjson.Result) bool {
 	default:
 		return false
 	}
+}
+
+// isOpenAIHostedWebSearchOutputItem matches OpenAI's hosted web search item.
+// A client-declared function named web_search arrives as function_call, not
+// web_search_call, and must not be billed as a hosted search.
+func isOpenAIHostedWebSearchOutputItem(item gjson.Result) bool {
+	if !item.Exists() {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(item.Get("type").String()), "web_search_call")
+}
+
+// nativeSearchItemMatcherForAccount picks the search item shape emitted by the
+// upstream account's platform.
+func nativeSearchItemMatcherForAccount(account *Account) nativeSearchItemMatcher {
+	if account != nil && account.IsGrok() {
+		return isGrokNativeSearchOutputItem
+	}
+	return isOpenAIHostedWebSearchOutputItem
 }

@@ -1868,6 +1868,10 @@ export interface UsageLog {
   output_cost: number
   cache_creation_cost: number
   cache_read_cost: number
+  /** Billed server-side web search calls (OpenAI hosted web search / Grok native search). */
+  search_count?: number
+  /** Base web search surcharge before rate multiplier; already included in total_cost. */
+  search_cost?: number
   total_cost: number
   actual_cost: number
   rate_multiplier: number

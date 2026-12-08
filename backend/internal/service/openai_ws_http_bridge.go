@@ -687,6 +687,8 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	responseID := ""
 	usage := OpenAIUsage{}
 	imageCounter := newOpenAIImageOutputCounter()
+	searchCounter := 0
+	streamSearchSeen := make(map[string]struct{})
 	var firstTokenMs *int
 	reqStream := openAIWSPayloadBoolFromRaw(body, "stream", true)
 	eventCount := 0
@@ -750,6 +752,9 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			result.ImageInputSize = imageInputSize
 			result.ImageOutputSizes = imageCounter.Sizes()
 			result.BillingModel = imageBillingModel
+		}
+		if searchCounter > 0 {
+			result.SearchCount = searchCounter
 		}
 		return result
 	}
@@ -852,6 +857,8 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 			markOpenAICyberPolicyEvent(c, upstreamMessage, http.StatusOK, &usage)
 		}
 		imageCounter.AddSSEData(upstreamMessage)
+		searchCounter += countNativeSearchCallsInSSEDataDedup(upstreamMessage, streamSearchSeen, nativeSearchItemMatcherForAccount(account))
+		searchCounter = grokSearchCountWithTerminalUsage(searchCounter, upstreamMessage)
 
 		if needModelReplace && len(mappedModelBytes) > 0 && openAIWSEventMayContainModel(eventType) && strings.Contains(trimmedData, mappedModel) {
 			upstreamMessage = replaceOpenAIWSMessageModel(upstreamMessage, mappedModel, originalModel)

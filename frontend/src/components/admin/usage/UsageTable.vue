@@ -436,42 +436,45 @@
           <!-- Cost Breakdown -->
           <div class="mb-2 border-b border-gray-700 pb-1.5">
             <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.costDetails') }}</div>
-            <div v-if="tooltipData && tooltipData.input_cost > 0" class="flex items-center justify-between gap-4">
-              <span class="text-gray-400">{{ t('admin.usage.inputCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.input_cost.toFixed(8) }}</span>
-            </div>
-            <div v-if="tooltipData && hasImageInputCost(tooltipData)" class="flex items-center justify-between gap-4">
-              <span class="text-gray-400">{{ t('usage.imageInputCost') }}</span>
-              <span class="font-medium text-fuchsia-300">${{ tooltipData.image_input_cost.toFixed(8) }}</span>
-            </div>
-            <div v-if="tooltipData && tooltipData.output_cost > 0" class="flex items-center justify-between gap-4">
-              <span class="text-gray-400">{{ t('admin.usage.outputCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.output_cost.toFixed(8) }}</span>
-            </div>
-            <div v-if="tooltipData && hasImageOutputCost(tooltipData)" class="flex items-center justify-between gap-4">
-              <span class="text-gray-400">{{ t('usage.imageOutputCost') }}</span>
-              <span class="font-medium text-pink-300">${{ tooltipData.image_output_cost.toFixed(8) }}</span>
-            </div>
-            <!-- Token billing: show unit prices per 1M tokens -->
+            <!-- Token billing: unit prices on top, then the full cost breakdown (zeros included) -->
             <template v-if="tooltipData && !isImageUsage(tooltipData) && (!tooltipData.billing_mode || tooltipData.billing_mode === BILLING_MODE_TOKEN)">
-              <div v-if="tooltipData && textInputTokens(tooltipData) > 0" class="flex items-center justify-between gap-4">
+              <div class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.inputTokenPrice') }}</span>
-                <span class="font-medium text-sky-300">{{ formatTokenPricePerMillion(tooltipData.input_cost, textInputTokens(tooltipData)) }} {{ t('usage.perMillionTokens') }}</span>
+                <span class="font-medium text-sky-300">{{ formatTokenPricePerMillion(totalInputCost(tooltipData), totalInputTokens(tooltipData), { emptyValue: '$0.0000' }) }} {{ t('usage.perMillionTokens') }}</span>
               </div>
-              <div v-if="tooltipData && hasImageInputTokens(tooltipData)" class="flex items-center justify-between gap-4">
-                <span class="text-gray-400">{{ t('usage.imageInputTokenPrice') }}</span>
-                <span class="font-medium text-fuchsia-300">{{ formatTokenPricePerMillion(tooltipData.image_input_cost ?? 0, tooltipData.image_input_tokens) }} {{ t('usage.perMillionTokens') }}</span>
-              </div>
-              <div v-if="tooltipData && tooltipData.output_cost > 0 && textOutputTokens(tooltipData) > 0" class="flex items-center justify-between gap-4">
+              <div class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.outputTokenPrice') }}</span>
-                <span class="font-medium text-violet-300">{{ formatTokenPricePerMillion(tooltipData.output_cost, textOutputTokens(tooltipData)) }} {{ t('usage.perMillionTokens') }}</span>
+                <span class="font-medium text-violet-300">{{ formatTokenPricePerMillion(totalOutputCost(tooltipData), totalOutputTokens(tooltipData), { emptyValue: '$0.0000' }) }} {{ t('usage.perMillionTokens') }}</span>
               </div>
-              <div v-if="tooltipData && hasImageOutputTokens(tooltipData)" class="flex items-center justify-between gap-4">
-                <span class="text-gray-400">{{ t('usage.imageOutputTokenPrice') }}</span>
-                <span class="font-medium text-pink-300">{{ formatTokenPricePerMillion(tooltipData.image_output_cost ?? 0, tooltipData.image_output_tokens) }} {{ t('usage.perMillionTokens') }}</span>
+              <div class="my-1 border-t border-gray-700"></div>
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-gray-400">{{ t('admin.usage.inputCost') }}</span>
+                <span class="font-medium text-white">${{ totalInputCost(tooltipData).toFixed(8) }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-gray-400">{{ t('admin.usage.outputCost') }}</span>
+                <span class="font-medium text-white">${{ totalOutputCost(tooltipData).toFixed(8) }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-4" :title="cacheCostHint(tooltipData)">
+                <span class="text-gray-400">{{ t('usage.cacheCost') }}</span>
+                <span class="font-medium text-white">${{ totalCacheCost(tooltipData).toFixed(8) }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-4" :title="t('usage.webSearchCostHint')">
+                <span class="text-gray-400">
+                  {{ t('usage.webSearchCost') }}<template v-if="(tooltipData.search_count ?? 0) > 0"> ({{ tooltipData.search_count }}{{ t('usage.webSearchCallUnit') }})</template>
+                </span>
+                <span class="font-medium text-emerald-300">${{ (tooltipData.search_cost ?? 0).toFixed(8) }}</span>
               </div>
             </template>
             <template v-else-if="tooltipData && isImageUsage(tooltipData)">
+              <div v-if="hasImageInputCost(tooltipData)" class="flex items-center justify-between gap-4">
+                <span class="text-gray-400">{{ t('usage.imageInputCost') }}</span>
+                <span class="font-medium text-fuchsia-300">${{ tooltipData.image_input_cost.toFixed(8) }}</span>
+              </div>
+              <div v-if="hasImageOutputCost(tooltipData)" class="flex items-center justify-between gap-4">
+                <span class="text-gray-400">{{ t('usage.imageOutputCost') }}</span>
+                <span class="font-medium text-pink-300">${{ tooltipData.image_output_cost.toFixed(8) }}</span>
+              </div>
               <div class="flex items-center justify-between gap-4">
                 <span class="text-gray-400">{{ t('usage.imageCount') }}</span>
                 <span class="font-medium text-white">{{ tooltipData.image_count }}{{ t('usage.imageUnit') }}</span>
@@ -505,18 +508,18 @@
                 <span class="font-medium text-white">${{ tooltipData.total_cost?.toFixed(8) || '0.00000000' }}</span>
               </div>
             </template>
-            <div v-else class="flex items-center justify-between gap-4">
-              <span class="text-gray-400">{{ t('usage.unitPrice') }}</span>
-              <span class="font-medium text-sky-300">${{ tooltipData?.total_cost?.toFixed(8) || '0.00000000' }}</span>
-            </div>
-            <div v-if="tooltipData && tooltipData.cache_creation_cost > 0" class="flex items-center justify-between gap-4">
-              <span class="text-gray-400">{{ t('admin.usage.cacheCreationCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.cache_creation_cost.toFixed(8) }}</span>
-            </div>
-            <div v-if="tooltipData && tooltipData.cache_read_cost > 0" class="flex items-center justify-between gap-4">
-              <span class="text-gray-400">{{ t('admin.usage.cacheReadCost') }}</span>
-              <span class="font-medium text-white">${{ tooltipData.cache_read_cost.toFixed(8) }}</span>
-            </div>
+            <template v-else>
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-gray-400">{{ t('usage.unitPrice') }}</span>
+                <span class="font-medium text-sky-300">${{ Math.max(0, (tooltipData?.total_cost ?? 0) - (tooltipData?.search_cost ?? 0)).toFixed(8) }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-4" :title="t('usage.webSearchCostHint')">
+                <span class="text-gray-400">
+                  {{ t('usage.webSearchCost') }}<template v-if="(tooltipData?.search_count ?? 0) > 0"> ({{ tooltipData?.search_count }}{{ t('usage.webSearchCallUnit') }})</template>
+                </span>
+                <span class="font-medium text-emerald-300">${{ (tooltipData?.search_cost ?? 0).toFixed(8) }}</span>
+              </div>
+            </template>
           </div>
           <!-- Rate and Summary -->
           <div class="flex items-center justify-between gap-6">
@@ -605,6 +608,45 @@ function accountBilled(row: { total_cost?: number | null; account_stats_cost?: n
   const base = row.account_stats_cost != null ? row.account_stats_cost : (row.total_cost ?? 0)
   const result = base * (row.account_rate_multiplier ?? 1)
   return Number.isNaN(result) ? 0 : result
+}
+
+// --- Cost breakdown helpers ---
+// Image input/output costs are folded into the input/output rows so the four
+// rows (input/output/cache/search) always add up to total_cost.
+type UsageCostRow = Pick<
+  AdminUsageLog,
+  | 'input_tokens'
+  | 'output_tokens'
+  | 'input_cost'
+  | 'image_input_cost'
+  | 'output_cost'
+  | 'image_output_cost'
+  | 'cache_creation_cost'
+  | 'cache_read_cost'
+>
+
+function totalInputTokens(row: UsageCostRow | null | undefined): number {
+  return row?.input_tokens ?? 0
+}
+
+function totalOutputTokens(row: UsageCostRow | null | undefined): number {
+  return row?.output_tokens ?? 0
+}
+
+function totalInputCost(row: UsageCostRow | null | undefined): number {
+  return (row?.input_cost ?? 0) + (row?.image_input_cost ?? 0)
+}
+
+function totalOutputCost(row: UsageCostRow | null | undefined): number {
+  return (row?.output_cost ?? 0) + (row?.image_output_cost ?? 0)
+}
+
+function totalCacheCost(row: UsageCostRow | null | undefined): number {
+  return (row?.cache_creation_cost ?? 0) + (row?.cache_read_cost ?? 0)
+}
+
+function cacheCostHint(row: UsageCostRow | null | undefined): string {
+  return `${t('admin.usage.cacheCreationCost')} $${(row?.cache_creation_cost ?? 0).toFixed(8)} · ${t('admin.usage.cacheReadCost')} $${(row?.cache_read_cost ?? 0).toFixed(8)}`
 }
 
 

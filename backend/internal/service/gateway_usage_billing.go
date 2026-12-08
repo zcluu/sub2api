@@ -1137,11 +1137,15 @@ func (s *GatewayService) calculateRecordUsageCost(
 		}
 		searchCost := s.billingService.CalculateSearchCost(result.SearchCount, price, multiplier)
 		if searchCost != nil && (searchCost.TotalCost > 0 || searchCost.ActualCost > 0) {
+			// Record the surcharge separately so usage records can show it as its
+			// own cost line; total/actual still include it.
+			searchCost.SearchCost = searchCost.TotalCost
 			if tokenCost == nil {
 				return searchCost
 			}
 			tokenCost.TotalCost += searchCost.TotalCost
 			tokenCost.ActualCost += searchCost.ActualCost
+			tokenCost.SearchCost += searchCost.TotalCost
 		}
 	}
 	// 显式缓存存储费同为叠加 surcharge，与 token 费用使用同一计费模型与倍率。
@@ -1531,10 +1535,12 @@ func (s *GatewayService) buildRecordUsageLog(
 		usageLog.ImageOutputCost = cost.ImageOutputCost
 		usageLog.CacheCreationCost = cost.CacheCreationCost
 		usageLog.CacheReadCost = cost.CacheReadCost
+		usageLog.SearchCost = cost.SearchCost
 		usageLog.TotalCost = cost.TotalCost
 		usageLog.ActualCost = cost.ActualCost
 		usageLog.LongContextBillingApplied = cost.LongContextBillingApplied
 	}
+	usageLog.SearchCount = result.SearchCount
 
 	return usageLog
 }

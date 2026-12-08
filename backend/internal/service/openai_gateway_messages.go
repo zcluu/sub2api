@@ -726,10 +726,11 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 		Stream:                        false,
 		Duration:                      time.Since(startTime),
 	}
-	// Grok /v1/messages uses Responses upstream; count native search for surcharge.
-	if account != nil && account.IsGrok() && finalResponse != nil {
+	// The Messages bridge may consume a Responses upstream; bill the server-side
+	// search items found in the terminal body.
+	if finalResponse != nil {
 		if body, err := json.Marshal(finalResponse); err == nil {
-			if n := countGrokNativeSearchCallsFromJSONBytes(body); n > 0 {
+			if n := countNativeSearchCallsFromJSONBytes(body, nativeSearchItemMatcherForAccount(account)); n > 0 {
 				result.SearchCount = n
 			}
 		}
@@ -1063,7 +1064,6 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	terminalEventType := ""
 	searchCount := 0
 	streamSearchSeen := make(map[string]struct{})
-	countSearch := account != nil && account.IsGrok()
 
 	scanner := s.newUpstreamSSEScanner(resp.Body)
 
@@ -1145,10 +1145,8 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			ms := int(time.Since(startTime).Milliseconds())
 			firstTokenMs = &ms
 		}
-		if countSearch {
-			searchCount += countGrokNativeSearchCallsInSSEDataDedup([]byte(payload), streamSearchSeen)
-			searchCount = grokSearchCountWithTerminalUsage(searchCount, []byte(payload))
-		}
+		searchCount += countNativeSearchCallsInSSEDataDedup([]byte(payload), streamSearchSeen, nativeSearchItemMatcherForAccount(account))
+		searchCount = grokSearchCountWithTerminalUsage(searchCount, []byte(payload))
 
 		var event apicompat.ResponsesStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {

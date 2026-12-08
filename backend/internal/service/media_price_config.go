@@ -54,7 +54,23 @@ func groupSearchPricePer1kFromAPIKey(apiKey *APIKey) *float64 {
 	if apiKey == nil || apiKey.Group == nil {
 		return nil
 	}
-	return apiKey.Group.GetSearchPricePer1k()
+	// An explicit per-1k price always wins.
+	if apiKey.Group.SearchPricePer1k != nil {
+		return apiKey.Group.SearchPricePer1k
+	}
+	// OpenAI bills hosted web search per call (official $10/1k). The OpenAI
+	// group form exposes that as web_search_price_per_call; derive the per-1k
+	// equivalent so the additive search surcharge uses the same knob as
+	// Codex standalone search instead of the Grok default.
+	if apiKey.Group.Platform == PlatformOpenAI {
+		if perCall := apiKey.Group.WebSearchPricePerCall; perCall != nil {
+			per1k := *perCall * 1000.0
+			return &per1k
+		}
+		per1k := defaultWebSearchPricePerCall * 1000.0
+		return &per1k
+	}
+	return nil
 }
 
 func groupAudioPriceConfigFromAPIKey(apiKey *APIKey) *audioPriceConfig {

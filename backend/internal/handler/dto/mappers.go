@@ -722,6 +722,8 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		OutputCost:                l.OutputCost,
 		CacheCreationCost:         l.CacheCreationCost,
 		CacheReadCost:             l.CacheReadCost,
+		SearchCount:               l.SearchCount,
+		SearchCost:                l.SearchCost,
 		TotalCost:                 l.TotalCost,
 		ActualCost:                l.ActualCost,
 		RateMultiplier:            l.RateMultiplier,
