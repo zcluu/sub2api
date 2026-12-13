@@ -470,6 +470,12 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.ClaudeOAuthSystemPromptBlocks != after.ClaudeOAuthSystemPromptBlocks {
 		changed = append(changed, "claude_oauth_system_prompt_blocks")
 	}
+	if before.EnableGlobalSystemPromptInjection != after.EnableGlobalSystemPromptInjection {
+		changed = append(changed, "enable_global_system_prompt_injection")
+	}
+	if before.GlobalSystemPrompt != after.GlobalSystemPrompt {
+		changed = append(changed, "global_system_prompt")
+	}
 	if before.EnableAnthropicCacheTTL1hInjection != after.EnableAnthropicCacheTTL1hInjection {
 		changed = append(changed, "enable_anthropic_cache_ttl_1h_injection")
 	}

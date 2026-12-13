@@ -507,6 +507,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		normalized = policyApplied
 		ingressSessionOriginalModel = originalModel
 
+		// Append the global system prompt to the outbound WS frame. The helper is
+		// idempotent, so follow-up frames in the same session do not stack it.
+		normalized = applyGlobalSystemPrompt(ctx, s.settingService, normalized, globalPromptOpenAI)
+
 		return openAIWSClientPayload{
 			payloadRaw:               normalized,
 			accountIdentitySourceRaw: accountIdentitySourceRaw,

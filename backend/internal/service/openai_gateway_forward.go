@@ -1503,6 +1503,11 @@ func shouldForwardOpenAIResponsesViaRawChatCompletions(account *Account) bool {
 }
 
 func (s *OpenAIGatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Context, account *Account, body []byte, token string, isStream bool, promptCacheKey string, isCodexCLI bool) (*http.Request, error) {
+	// Global system prompt: append (never replace) to the system text of every
+	// OpenAI-compatible request. Applied on the outbound copy so retries with
+	// the caller's body never accumulate duplicates.
+	body = applyGlobalSystemPrompt(ctx, s.settingService, body, globalPromptOpenAI)
+
 	// Determine target URL based on account type
 	var targetURL string
 	switch account.Type {

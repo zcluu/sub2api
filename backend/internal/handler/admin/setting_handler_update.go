@@ -250,6 +250,8 @@ type UpdateSettingsRequest struct {
 	EnableClaudeOAuthSystemPromptInjection *bool   `json:"enable_claude_oauth_system_prompt_injection"`
 	ClaudeOAuthSystemPrompt                *string `json:"claude_oauth_system_prompt"`
 	ClaudeOAuthSystemPromptBlocks          *string `json:"claude_oauth_system_prompt_blocks"`
+	EnableGlobalSystemPromptInjection      *bool   `json:"enable_global_system_prompt_injection"`
+	GlobalSystemPrompt                     *string `json:"global_system_prompt"`
 	EnableAnthropicCacheTTL1hInjection     *bool   `json:"enable_anthropic_cache_ttl_1h_injection"`
 	RewriteMessageCacheControl             *bool   `json:"rewrite_message_cache_control"`
 	EnableClientDatelineNormalization      *bool   `json:"enable_client_dateline_normalization"`
@@ -1747,6 +1749,18 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ClaudeOAuthSystemPromptBlocks
 		}(),
+		EnableGlobalSystemPromptInjection: func() bool {
+			if req.EnableGlobalSystemPromptInjection != nil {
+				return *req.EnableGlobalSystemPromptInjection
+			}
+			return previousSettings.EnableGlobalSystemPromptInjection
+		}(),
+		GlobalSystemPrompt: func() string {
+			if req.GlobalSystemPrompt != nil {
+				return *req.GlobalSystemPrompt
+			}
+			return previousSettings.GlobalSystemPrompt
+		}(),
 		EnableAnthropicCacheTTL1hInjection: func() bool {
 			if req.EnableAnthropicCacheTTL1hInjection != nil {
 				return *req.EnableAnthropicCacheTTL1hInjection
@@ -2349,6 +2363,8 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		EnableClaudeOAuthSystemPromptInjection:                 updatedSettings.EnableClaudeOAuthSystemPromptInjection,
 		ClaudeOAuthSystemPrompt:                                updatedSettings.ClaudeOAuthSystemPrompt,
 		ClaudeOAuthSystemPromptBlocks:                          updatedSettings.ClaudeOAuthSystemPromptBlocks,
+		EnableGlobalSystemPromptInjection:                      updatedSettings.EnableGlobalSystemPromptInjection,
+		GlobalSystemPrompt:                                     updatedSettings.GlobalSystemPrompt,
 		EnableAnthropicCacheTTL1hInjection:                     updatedSettings.EnableAnthropicCacheTTL1hInjection,
 		RewriteMessageCacheControl:                             updatedSettings.RewriteMessageCacheControl,
 		EnableClientDatelineNormalization:                      updatedSettings.EnableClientDatelineNormalization,

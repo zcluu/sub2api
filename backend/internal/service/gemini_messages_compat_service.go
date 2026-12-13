@@ -84,6 +84,15 @@ type GeminiMessagesCompatService struct {
 	localResponsesState       geminiResponsesLocalStateStore
 }
 
+// globalSystemPromptSettings exposes the shared settings service for Gemini
+// compat paths, which reach it through the Antigravity gateway service.
+func (s *GeminiMessagesCompatService) globalSystemPromptSettings() *SettingService {
+	if s == nil || s.antigravityGatewayService == nil {
+		return nil
+	}
+	return s.antigravityGatewayService.settingService
+}
+
 func (s *GeminiMessagesCompatService) readUpstreamErrorBody(resp *http.Response) []byte {
 	if resp == nil || resp.Body == nil {
 		return nil
@@ -584,6 +593,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 	switch account.Type {
 	case AccountTypeAPIKey:
 		buildReq = func(ctx context.Context) (*http.Request, string, error) {
+			geminiReq = applyGlobalSystemPrompt(ctx, s.globalSystemPromptSettings(), geminiReq, globalPromptGemini)
 			apiKey := account.GetCredential("api_key")
 			if strings.TrimSpace(apiKey) == "" {
 				return nil, "", errors.New("gemini api_key not configured")
@@ -617,6 +627,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 
 	case AccountTypeOAuth:
 		buildReq = func(ctx context.Context) (*http.Request, string, error) {
+			geminiReq = applyGlobalSystemPrompt(ctx, s.globalSystemPromptSettings(), geminiReq, globalPromptGemini)
 			if s.tokenProvider == nil {
 				return nil, "", errors.New("gemini token provider not configured")
 			}
@@ -692,6 +703,7 @@ func (s *GeminiMessagesCompatService) Forward(ctx context.Context, c *gin.Contex
 
 	case AccountTypeServiceAccount:
 		buildReq = func(ctx context.Context) (*http.Request, string, error) {
+			geminiReq = applyGlobalSystemPrompt(ctx, s.globalSystemPromptSettings(), geminiReq, globalPromptGemini)
 			action := "generateContent"
 			if req.Stream {
 				action = "streamGenerateContent"
@@ -1159,10 +1171,15 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	var buildReq func(ctx context.Context) (*http.Request, string, error)
 	// cachedContentLocation 是 Vertex 账号请求引用的显式缓存所在区域，未引用时为空。
 	var cachedContentLocation string
+	// Alias the body so the per-account request builders below can inject the
+	// global system prompt into their outbound payload without touching the
+	// caller's copy (which may be reused on failover).
+	geminiReq := body
 
 	switch account.Type {
 	case AccountTypeAPIKey:
 		buildReq = func(ctx context.Context) (*http.Request, string, error) {
+			geminiReq = applyGlobalSystemPrompt(ctx, s.globalSystemPromptSettings(), geminiReq, globalPromptGemini)
 			apiKey := account.GetCredential("api_key")
 			if strings.TrimSpace(apiKey) == "" {
 				return nil, "", errors.New("gemini api_key not configured")
@@ -1179,7 +1196,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 				return nil, "", err
 			}
 
-			upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(body))
+			upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(geminiReq))
 			if err != nil {
 				return nil, "", err
 			}
@@ -1191,6 +1208,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 
 	case AccountTypeOAuth:
 		buildReq = func(ctx context.Context) (*http.Request, string, error) {
+			geminiReq = applyGlobalSystemPrompt(ctx, s.globalSystemPromptSettings(), geminiReq, globalPromptGemini)
 			if s.tokenProvider == nil {
 				return nil, "", errors.New("gemini token provider not configured")
 			}
@@ -1247,7 +1265,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 					return nil, "", err
 				}
 
-				upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(body))
+				upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(geminiReq))
 				if err != nil {
 					return nil, "", err
 				}
@@ -1261,12 +1279,13 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	case AccountTypeServiceAccount:
 		cachedContentLocation = geminiCachedContentLocationInBody(body)
 		buildReq = func(ctx context.Context) (*http.Request, string, error) {
+			geminiReq = applyGlobalSystemPrompt(ctx, s.globalSystemPromptSettings(), geminiReq, globalPromptGemini)
 			fullURL, err := buildVertexGeminiAccountURL(account, mappedModel, upstreamAction, useUpstreamStream, cachedContentLocation)
 			if err != nil {
 				return nil, "", err
 			}
 
-			upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(body))
+			upstreamReq, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, bytes.NewReader(geminiReq))
 			if err != nil {
 				return nil, "", err
 			}
