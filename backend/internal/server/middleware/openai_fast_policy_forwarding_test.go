@@ -176,6 +176,13 @@ func (r *openAIFastPolicyForwardingSettingRepo) GetValue(context.Context, string
 	return r.value, nil
 }
 
+// GetMultiple is exercised by gateway features that read cached forwarding
+// settings (e.g. global system prompt). Return an empty map so this stub keeps
+// focused on the fast-policy settings it was built for.
+func (r *openAIFastPolicyForwardingSettingRepo) GetMultiple(_ context.Context, _ []string) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
 type openAIFastPolicyForwardingHTTPUpstream struct {
 	client *http.Client
 }
