@@ -698,6 +698,10 @@ const (
 	SettingKeyClaudeOAuthSystemPrompt = "claude_oauth_system_prompt"
 	// SettingKeyClaudeOAuthSystemPromptBlocks Claude OAuth mimic 路径注入的 system blocks JSON 配置（空值使用内置默认）
 	SettingKeyClaudeOAuthSystemPromptBlocks = "claude_oauth_system_prompt_blocks"
+	// SettingKeyEnableGlobalSystemPromptInjection 是否对所有网关请求追加全局 system prompt（默认 false）
+	SettingKeyEnableGlobalSystemPromptInjection = "enable_global_system_prompt_injection"
+	// SettingKeyGlobalSystemPrompt 追加到所有网关请求 system 末尾的提示词
+	SettingKeyGlobalSystemPrompt = "global_system_prompt"
 	// SettingKeyEnableAnthropicCacheTTL1hInjection 是否对 Anthropic OAuth/SetupToken 请求体注入 1h cache_control ttl（默认 false）
 	SettingKeyEnableAnthropicCacheTTL1hInjection = "enable_anthropic_cache_ttl_1h_injection"
 	// SettingKeyEnableClientDatelineNormalization 是否对 Anthropic OAuth/SetupToken 账号

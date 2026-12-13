@@ -353,6 +353,7 @@ func (s *GatewayService) buildUpstreamRequestBedrock(
 	stream bool,
 	signer *BedrockSigner,
 ) (*http.Request, error) {
+	body = applyGlobalSystemPrompt(ctx, s.settingService, body, globalPromptAnthropic)
 	targetURL := BuildBedrockURL(region, modelID, stream)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
@@ -380,6 +381,7 @@ func (s *GatewayService) buildUpstreamRequestBedrockAPIKey(
 	stream bool,
 	apiKey string,
 ) (*http.Request, error) {
+	body = applyGlobalSystemPrompt(ctx, s.settingService, body, globalPromptAnthropic)
 	targetURL := BuildBedrockURL(region, modelID, stream)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))

@@ -554,6 +554,7 @@ func (s *OpenAIGatewayService) proxyOpenAIWSHTTPBridgeTurn(
 	}
 
 	buildUpstreamRequest := func(requestBody []byte) (*http.Request, error) {
+		requestBody = applyGlobalSystemPrompt(ctx, s.settingService, requestBody, globalPromptOpenAI)
 		upstreamCtx, releaseUpstreamCtx := detachUpstreamContext(ctx)
 		defer releaseUpstreamCtx()
 		var upstreamReq *http.Request
