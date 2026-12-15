@@ -1067,6 +1067,29 @@ export async function previewUpstreamGroup(source: UpstreamGroupSource, signal?:
   return fields
 }
 
+export type NewAPIGroupInfo = {
+  name: string
+  ratio: number
+  description?: string
+}
+
+export type NewAPIGroupSource = { account_id: number } | {
+  platform: string
+  base_url: string
+  access_token: string
+  user_id: string
+  proxy_id?: number | null
+}
+
+export async function fetchNewAPIGroups(source: NewAPIGroupSource, signal?: AbortSignal): Promise<NewAPIGroupInfo[]> {
+  const { data } = await apiClient.post<{ groups: NewAPIGroupInfo[] }>(
+    '/admin/accounts/newapi/group-list',
+    source,
+    { signal }
+  )
+  return data.groups ?? []
+}
+
 export async function probeUpstreamBillingBatch(accountIds: number[]): Promise<UpstreamBillingProbeResult[]> {
   const { data } = await apiClient.post<{ results: UpstreamBillingProbeResult[] }>(
     '/admin/accounts/upstream-billing-probe/batch',
@@ -1208,6 +1231,7 @@ export const accountsAPI = {
   setUpstreamBillingProbeEnabled,
   probeUpstreamBilling,
   previewUpstreamGroup,
+  fetchNewAPIGroups,
   probeUpstreamBillingBatch,
   getOllamaCloudUsageSettings,
   updateOllamaCloudUsageSettings,

@@ -3037,6 +3037,22 @@ func (r *accountRepository) updateUpstreamBillingProbeSnapshotInTx(
 	if err != nil {
 		return err
 	}
+	var expectedNewAPIEnabled any
+	if account.Extra != nil {
+		expectedNewAPIEnabled = account.Extra[service.NewAPIUpstreamEnabledExtraKey]
+	}
+	expectedNewAPIEnabledJSON, err := json.Marshal(expectedNewAPIEnabled)
+	if err != nil {
+		return err
+	}
+	var expectedNewAPIGroup any
+	if account.Extra != nil {
+		expectedNewAPIGroup = account.Extra[service.NewAPIGroupExtraKey]
+	}
+	expectedNewAPIGroupJSON, err := json.Marshal(expectedNewAPIGroup)
+	if err != nil {
+		return err
+	}
 	client := clientFromContext(ctx, r.client)
 	proxyMatches, err := lockAndMatchProbeProxyIdentity(ctx, client, account)
 	if err != nil {
@@ -3073,8 +3089,10 @@ func (r *accountRepository) updateUpstreamBillingProbeSnapshotInTx(
 			AND COALESCE(extra -> 'upstream_billing_probe', 'null'::jsonb) = $7::jsonb
 			AND COALESCE(extra -> 'upstream_billing_probe_enabled', 'null'::jsonb) = $8::jsonb
 			AND COALESCE(extra -> 'upstream_billing_rate_sync_enabled', 'null'::jsonb) = $9::jsonb
+			AND COALESCE(extra -> 'newapi_upstream_enabled', 'null'::jsonb) = $13::jsonb
+			AND COALESCE(extra -> 'newapi_group', 'null'::jsonb) = $14::jsonb
 			AND deleted_at IS NULL
-	`, string(payload), account.ID, account.Platform, account.Type, string(credentials), proxyID, string(expectedSnapshotJSON), string(expectedEnabledJSON), string(expectedRateSyncEnabledJSON), rateMultiplier, group.Name, group.Description)
+	`, string(payload), account.ID, account.Platform, account.Type, string(credentials), proxyID, string(expectedSnapshotJSON), string(expectedEnabledJSON), string(expectedRateSyncEnabledJSON), rateMultiplier, group.Name, group.Description, string(expectedNewAPIEnabledJSON), string(expectedNewAPIGroupJSON))
 	if err != nil {
 		return err
 	}

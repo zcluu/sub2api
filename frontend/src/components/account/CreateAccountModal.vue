@@ -1728,6 +1728,84 @@
           />
         </div>
 
+        <!-- NewAPI 上游模式 -->
+        <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <label class="input-label mb-0">{{
+                t('admin.accounts.upstreamBilling.newAPIUpstream.enable')
+              }}</label>
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.enableHint') }}
+              </p>
+            </div>
+            <Toggle
+              v-model="newAPIUpstreamEnabled"
+              data-testid="newapi-upstream-enabled"
+              :aria-label="t('admin.accounts.upstreamBilling.newAPIUpstream.enable')"
+            />
+          </div>
+
+          <div v-if="newAPIUpstreamEnabled" class="mt-4 space-y-4">
+            <div>
+              <label class="input-label">{{
+                t('admin.accounts.upstreamBilling.newAPIUpstream.accessToken')
+              }}</label>
+              <input
+                v-model="newAPIAccessToken"
+                type="password"
+                class="input font-mono"
+                data-testid="newapi-access-token"
+                autocomplete="off"
+                :placeholder="t('admin.accounts.upstreamBilling.newAPIUpstream.accessTokenPlaceholder')"
+              />
+            </div>
+            <div>
+              <label class="input-label">{{
+                t('admin.accounts.upstreamBilling.newAPIUpstream.userID')
+              }}</label>
+              <input
+                v-model="newAPIUserID"
+                type="text"
+                class="input font-mono"
+                data-testid="newapi-user-id"
+                :placeholder="t('admin.accounts.upstreamBilling.newAPIUpstream.userIDPlaceholder')"
+              />
+            </div>
+            <div>
+              <label class="input-label">{{
+                t('admin.accounts.upstreamBilling.newAPIUpstream.group')
+              }}</label>
+              <select v-model="newAPIGroup" class="input" data-testid="newapi-group">
+                <option value="">
+                  {{ t('admin.accounts.upstreamBilling.newAPIUpstream.groupPlaceholder') }}
+                </option>
+                <option v-for="group in newAPIGroups" :key="group.name" :value="group.name">
+                  {{ group.name }} ({{ group.ratio }})
+                </option>
+              </select>
+              <p v-if="newAPIGroupsLoading" class="input-hint">
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.loading') }}
+              </p>
+              <p
+                v-else-if="newAPIGroupsError"
+                class="mt-1 text-xs text-red-600 dark:text-red-400"
+              >
+                {{ newAPIGroupsError }}
+              </p>
+              <p
+                v-else-if="newAPIAttempted && newAPIGroups.length === 0"
+                class="input-hint"
+              >
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.noGroups') }}
+              </p>
+              <p v-else-if="!newAPIAttempted" class="input-hint">
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.groupHint') }}
+              </p>
+            </div>
+          </div>
+        </div>
+
         <!-- Gemini API Key tier selection -->
         <div v-if="form.platform === 'gemini' && isOfficialGeminiBaseUrl(apiKeyBaseUrl)">
           <label class="input-label">{{ t('admin.accounts.gemini.tier.label') }}</label>
@@ -4366,6 +4444,7 @@ import {
   isValidWildcardPattern
 } from '@/composables/useModelWhitelist'
 import { adminAPI } from '@/api/admin'
+import type { NewAPIGroupInfo } from '@/api/admin/accounts'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import {
@@ -4656,6 +4735,98 @@ function setUpstreamGroupSync(enabled: boolean) {
 const upstreamBillingAutoProbeEnabled = ref(true)
 watch(upstreamBillingAutoProbeEnabled, (enabled) => {
   if (!enabled) upstreamGroupSyncEnabled.value = false
+})
+
+// ── NewAPI 上游模式 ──
+const newAPIUpstreamEnabled = ref(false)
+const newAPIAccessToken = ref('')
+const newAPIUserID = ref('')
+const newAPIGroup = ref('')
+const newAPIGroups = ref<NewAPIGroupInfo[]>([])
+const newAPIGroupsLoading = ref(false)
+const newAPIGroupsError = ref('')
+const newAPIAttempted = ref(false)
+let newAPIGroupsAbort: AbortController | null = null
+let newAPIGroupsTimer: ReturnType<typeof setTimeout> | null = null
+
+const newAPIConfigComplete = computed(
+  () =>
+    newAPIAccessToken.value.trim() !== '' &&
+    newAPIUserID.value.trim() !== '' &&
+    newAPIGroup.value !== ''
+)
+
+const fetchNewAPIGroupList = async () => {
+  if (!newAPIUpstreamEnabled.value) return
+  const token = newAPIAccessToken.value.trim()
+  const userID = newAPIUserID.value.trim()
+  const baseURL = apiKeyBaseUrl.value.trim()
+  if (!token || !userID || !baseURL) {
+    newAPIGroups.value = []
+    newAPIGroup.value = ''
+    newAPIAttempted.value = false
+    return
+  }
+  newAPIGroupsAbort?.abort()
+  const controller = new AbortController()
+  newAPIGroupsAbort = controller
+  newAPIGroupsLoading.value = true
+  newAPIGroupsError.value = ''
+  newAPIAttempted.value = true
+  try {
+    const groups = await adminAPI.accounts.fetchNewAPIGroups(
+      {
+        platform: form.platform,
+        base_url: baseURL,
+        access_token: token,
+        user_id: userID,
+        proxy_id: form.proxy_id ?? null
+      },
+      controller.signal
+    )
+    if (controller.signal.aborted) return
+    newAPIGroups.value = groups
+    // 每次拉取成功后清空已选分组，不设默认值
+    newAPIGroup.value = ''
+  } catch (error) {
+    if (controller.signal.aborted) return
+    newAPIGroups.value = []
+    newAPIGroupsError.value = t('admin.accounts.upstreamBilling.newAPIUpstream.fetchFailed')
+  } finally {
+    if (!controller.signal.aborted) newAPIGroupsLoading.value = false
+  }
+}
+
+const scheduleNewAPIGroupFetch = () => {
+  if (newAPIGroupsTimer) clearTimeout(newAPIGroupsTimer)
+  newAPIGroupsTimer = setTimeout(() => {
+    newAPIGroupsTimer = null
+    void fetchNewAPIGroupList()
+  }, 400)
+}
+
+watch([newAPIUpstreamEnabled, newAPIAccessToken, newAPIUserID, apiKeyBaseUrl], () => {
+  if (!newAPIUpstreamEnabled.value) {
+    newAPIGroupsAbort?.abort()
+    newAPIGroups.value = []
+    newAPIGroup.value = ''
+    newAPIGroupsError.value = ''
+    newAPIAttempted.value = false
+    newAPIGroupsLoading.value = false
+    return
+  }
+  scheduleNewAPIGroupFetch()
+})
+
+watch(newAPIUpstreamEnabled, (enabled) => {
+  if (!enabled) {
+    newAPIAccessToken.value = ''
+    newAPIUserID.value = ''
+    newAPIGroup.value = ''
+    newAPIGroups.value = []
+    newAPIGroupsError.value = ''
+    newAPIAttempted.value = false
+  }
 })
 
 // ── 国产供应商（Kimi / Zhipu / DeepSeek）账号类型、API 协议与端点 ──
@@ -5983,6 +6154,14 @@ const resetForm = () => {
   upstreamRequestIdHeader.value = ''
   upstreamBillingAutoProbeEnabled.value = true
   upstreamGroupSyncEnabled.value = false
+  newAPIUpstreamEnabled.value = false
+  newAPIAccessToken.value = ''
+  newAPIUserID.value = ''
+  newAPIGroup.value = ''
+  newAPIGroups.value = []
+  newAPIGroupsError.value = ''
+  newAPIAttempted.value = false
+  newAPIGroupsLoading.value = false
   createSchedulingThresholdOverrideEnabled.value = false
   createSchedulingThresholdOverrideValue.value = 100
   editQuotaLimit.value = null
@@ -6477,6 +6656,10 @@ const handleSubmit = async () => {
     appStore.showError(t('admin.accounts.pleaseEnterApiKey'))
     return
   }
+  if (newAPIUpstreamEnabled.value && !newAPIConfigComplete.value) {
+    appStore.showError(t('admin.accounts.upstreamBilling.newAPIUpstream.incomplete'))
+    return
+  }
 
   // Determine default base URL based on platform
   const defaultBaseUrl =
@@ -6497,6 +6680,10 @@ const handleSubmit = async () => {
   }
   if (form.platform === 'gemini' && isOfficialGeminiBaseUrl(apiKeyBaseUrl.value)) {
     credentials.tier_id = geminiTierAIStudio.value
+  }
+  if (newAPIUpstreamEnabled.value) {
+    credentials.newapi_access_token = newAPIAccessToken.value.trim()
+    credentials.newapi_user_id = newAPIUserID.value.trim()
   }
 
   // 多协议 API Key 供应商：账号模式 + 协议 + 对应端点写入凭据；后端按 account_mode 路由
@@ -6605,7 +6792,11 @@ const handleSubmit = async () => {
   }
 
   form.credentials = credentials
-  const extra = buildAnthropicExtra(buildOpenAIExtra())
+  const extra = buildAnthropicExtra(buildOpenAIExtra()) ?? {}
+  if (newAPIUpstreamEnabled.value) {
+    extra.newapi_upstream_enabled = true
+    extra.newapi_group = newAPIGroup.value
+  }
 
   await doCreateAccount({
     ...form,

@@ -277,6 +277,87 @@
           <p class="input-hint">{{ t('admin.accounts.leaveEmptyToKeep') }}</p>
         </div>
 
+        <!-- NewAPI 上游模式 -->
+        <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+          <div class="flex items-center justify-between gap-4">
+            <div>
+              <label class="input-label mb-0">{{
+                t('admin.accounts.upstreamBilling.newAPIUpstream.enable')
+              }}</label>
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.enableHint') }}
+              </p>
+            </div>
+            <Toggle
+              v-model="newAPIUpstreamEnabled"
+              data-testid="newapi-upstream-enabled"
+              :aria-label="t('admin.accounts.upstreamBilling.newAPIUpstream.enable')"
+            />
+          </div>
+
+          <div v-if="newAPIUpstreamEnabled" class="mt-4 space-y-4">
+            <div>
+              <label class="input-label">{{
+                t('admin.accounts.upstreamBilling.newAPIUpstream.accessToken')
+              }}</label>
+              <input
+                v-model="newAPIAccessToken"
+                type="password"
+                class="input font-mono"
+                data-testid="newapi-access-token"
+                autocomplete="new-password"
+                :placeholder="t('admin.accounts.upstreamBilling.newAPIUpstream.accessTokenPlaceholder')"
+              />
+              <p class="input-hint">
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.accessTokenKeepHint') }}
+              </p>
+            </div>
+            <div>
+              <label class="input-label">{{
+                t('admin.accounts.upstreamBilling.newAPIUpstream.userID')
+              }}</label>
+              <input
+                v-model="newAPIUserID"
+                type="text"
+                class="input font-mono"
+                data-testid="newapi-user-id"
+                :placeholder="t('admin.accounts.upstreamBilling.newAPIUpstream.userIDPlaceholder')"
+              />
+            </div>
+            <div>
+              <label class="input-label">{{
+                t('admin.accounts.upstreamBilling.newAPIUpstream.group')
+              }}</label>
+              <select v-model="newAPIGroup" class="input" data-testid="newapi-group">
+                <option value="">
+                  {{ t('admin.accounts.upstreamBilling.newAPIUpstream.groupPlaceholder') }}
+                </option>
+                <option v-for="group in newAPIGroups" :key="group.name" :value="group.name">
+                  {{ group.name }} ({{ group.ratio }})
+                </option>
+              </select>
+              <p v-if="newAPIGroupsLoading" class="input-hint">
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.loading') }}
+              </p>
+              <p
+                v-else-if="newAPIGroupsError"
+                class="mt-1 text-xs text-red-600 dark:text-red-400"
+              >
+                {{ newAPIGroupsError }}
+              </p>
+              <p
+                v-else-if="newAPIAttempted && newAPIGroups.length === 0"
+                class="input-hint"
+              >
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.noGroups') }}
+              </p>
+              <p v-else-if="!newAPIAttempted" class="input-hint">
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.groupHint') }}
+              </p>
+            </div>
+          </div>
+        </div>
+
         <!-- Model Restriction Section (不适用于 Antigravity) -->
         <div
           v-if="account.platform !== 'antigravity'"
@@ -2015,13 +2096,25 @@
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 {{ t('admin.accounts.upstreamBilling.syncRateHint') }}
               </p>
+              <p
+                v-if="newAPIRateSyncLocked"
+                class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+                data-testid="newapi-rate-sync-locked-hint"
+              >
+                {{ t('admin.accounts.upstreamBilling.newAPIUpstream.rateSyncNeedsConfig') }}
+              </p>
             </div>
-            <Toggle
-              :model-value="upstreamBillingRateSyncEnabled"
-              data-testid="upstream-billing-rate-sync"
-              :aria-label="t('admin.accounts.upstreamBilling.syncRate')"
-              @update:model-value="handleUpstreamBillingRateSyncChange"
-            />
+            <div
+              :class="newAPIRateSyncLocked ? 'pointer-events-none opacity-50' : ''"
+              :aria-disabled="newAPIRateSyncLocked"
+            >
+              <Toggle
+                :model-value="upstreamBillingRateSyncEnabled"
+                data-testid="upstream-billing-rate-sync"
+                :aria-label="t('admin.accounts.upstreamBilling.syncRate')"
+                @update:model-value="handleUpstreamBillingRateSyncChange"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -3522,6 +3615,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 
 import { adminAPI } from '@/api/admin'
+import type { NewAPIGroupInfo } from '@/api/admin/accounts'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import type {
@@ -4258,6 +4352,24 @@ function setUpstreamGroupSync(enabled: boolean) {
 }
 const upstreamBillingAutoProbeEnabled = ref(false)
 const upstreamBillingRateSyncEnabled = ref(false)
+// ── NewAPI 上游模式 ──
+const newAPIUpstreamEnabled = ref(false)
+const newAPIAccessToken = ref('')
+const newAPIUserID = ref('')
+const newAPIGroup = ref('')
+const newAPIGroups = ref<NewAPIGroupInfo[]>([])
+const newAPIGroupsLoading = ref(false)
+const newAPIGroupsError = ref('')
+const newAPIAttempted = ref(false)
+const savedNewAPIUserID = ref('')
+let newAPIGroupsAbort: AbortController | null = null
+let newAPIGroupsTimer: ReturnType<typeof setTimeout> | null = null
+const newAPIConfigComplete = computed(
+  () => newAPIUserID.value.trim() !== '' && newAPIGroup.value !== ''
+)
+const newAPIRateSyncLocked = computed(
+  () => newAPIUpstreamEnabled.value && !newAPIConfigComplete.value
+)
 const mixedScheduling = ref(false) // For antigravity accounts: enable mixed scheduling
 // 上游ID：直接上游声明请求标识的响应头名，留空不记录。
 const upstreamRequestIdHeader = ref('')
@@ -4685,6 +4797,10 @@ const form = reactive({
 })
 
 const handleUpstreamBillingRateSyncChange = (enabled: boolean) => {
+  if (enabled && newAPIRateSyncLocked.value) {
+    appStore.showError(t('admin.accounts.upstreamBilling.newAPIUpstream.rateSyncNeedsConfig'))
+    return
+  }
   upstreamBillingRateSyncEnabled.value = enabled
   if (enabled) {
     upstreamBillingAutoProbeEnabled.value = true
@@ -4708,6 +4824,100 @@ const upstreamGroupSource = computed(() => {
     return { account_id: account.id }
   }
   return null
+})
+
+const newAPIGroupSource = computed(() => {
+  const account = props.account
+  if (!account) return null
+  const token = newAPIAccessToken.value.trim()
+  const userID = newAPIUserID.value.trim()
+  if (!userID || !billingBaseUrl.value) return null
+  if (token) {
+    return {
+      platform: account.platform,
+      base_url: billingBaseUrl.value,
+      access_token: token,
+      user_id: userID,
+      proxy_id: form.proxy_id
+    }
+  }
+  if (
+    billingBaseUrl.value === savedBillingBaseUrl.value &&
+    form.proxy_id === account.proxy_id &&
+    userID === savedNewAPIUserID.value
+  ) {
+    return { account_id: account.id }
+  }
+  return null
+})
+
+const fetchNewAPIGroupList = async () => {
+  if (!newAPIUpstreamEnabled.value) return
+  const source = newAPIGroupSource.value
+  if (!source) {
+    newAPIGroups.value = []
+    newAPIGroupsError.value = ''
+    newAPIAttempted.value = false
+    return
+  }
+  newAPIGroupsAbort?.abort()
+  const controller = new AbortController()
+  newAPIGroupsAbort = controller
+  newAPIGroupsLoading.value = true
+  newAPIGroupsError.value = ''
+  newAPIAttempted.value = true
+  try {
+    const groups = await adminAPI.accounts.fetchNewAPIGroups(source, controller.signal)
+    if (controller.signal.aborted) return
+    newAPIGroups.value = groups
+    if (newAPIGroup.value && !groups.some((group) => group.name === newAPIGroup.value)) {
+      newAPIGroup.value = ''
+    }
+  } catch (error) {
+    if (controller.signal.aborted) return
+    newAPIGroups.value = []
+    newAPIGroupsError.value = t('admin.accounts.upstreamBilling.newAPIUpstream.fetchFailed')
+  } finally {
+    if (!controller.signal.aborted) newAPIGroupsLoading.value = false
+  }
+}
+
+const scheduleNewAPIGroupFetch = () => {
+  if (newAPIGroupsTimer) clearTimeout(newAPIGroupsTimer)
+  newAPIGroupsTimer = setTimeout(() => {
+    newAPIGroupsTimer = null
+    void fetchNewAPIGroupList()
+  }, 400)
+}
+
+watch([newAPIUpstreamEnabled, newAPIAccessToken, newAPIUserID, billingBaseUrl], () => {
+  if (!newAPIUpstreamEnabled.value) {
+    newAPIGroupsAbort?.abort()
+    newAPIGroups.value = []
+    newAPIGroupsError.value = ''
+    newAPIAttempted.value = false
+    newAPIGroupsLoading.value = false
+    return
+  }
+  scheduleNewAPIGroupFetch()
+})
+
+watch(newAPIUpstreamEnabled, (enabled) => {
+  if (!enabled) {
+    newAPIAccessToken.value = ''
+    newAPIUserID.value = ''
+    newAPIGroup.value = ''
+    newAPIGroups.value = []
+    newAPIGroupsError.value = ''
+    newAPIAttempted.value = false
+    upstreamBillingRateSyncEnabled.value = false
+  }
+})
+
+watch([newAPIUpstreamEnabled, newAPIConfigComplete], ([enabled, complete]) => {
+  if (enabled && !complete) {
+    upstreamBillingRateSyncEnabled.value = false
+  }
 })
 
 const handleUpstreamBillingAutoProbeChange = (enabled: boolean) => {
@@ -5259,7 +5469,22 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value =
     newAccount.platform === 'openai' && newAccount.type === 'apikey' &&
     isCustomOpenAIBaseUrl(editBaseUrl.value) && extra?.[OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_EXTRA_KEY] === true
+  // NewAPI 上游模式
+  newAPIUpstreamEnabled.value = extra?.newapi_upstream_enabled === true
+  newAPIAccessToken.value = ''
+  newAPIUserID.value =
+    typeof credentials?.newapi_user_id === 'string' ? credentials.newapi_user_id.trim() : ''
+  newAPIGroup.value =
+    typeof extra?.newapi_group === 'string' ? extra.newapi_group.trim() : ''
+  newAPIGroups.value = []
+  newAPIGroupsError.value = ''
+  newAPIAttempted.value = false
+  newAPIGroupsLoading.value = false
+  savedNewAPIUserID.value = newAPIUserID.value
   savedBillingBaseUrl.value = billingBaseUrl.value
+  if (newAPIUpstreamEnabled.value) {
+    scheduleNewAPIGroupFetch()
+  }
 }
 
 async function loadTLSProfiles() {
@@ -5907,6 +6132,10 @@ const handleSubmit = async () => {
     appStore.showError(t('admin.accounts.ollamaCloud.accountMode.monthlyCreditUsdInvalid'))
     return
   }
+  if (newAPIUpstreamEnabled.value && !newAPIConfigComplete.value) {
+    appStore.showError(t('admin.accounts.upstreamBilling.newAPIUpstream.incomplete'))
+    return
+  }
 
   const updatePayload: Record<string, unknown> = { ...form }
   try {
@@ -5944,6 +6173,17 @@ const handleSubmit = async () => {
       const newCredentials: Record<string, unknown> = {
         ...currentCredentials,
         base_url: newBaseUrl
+      }
+
+      // NewAPI 上游凭据：token 留空时交由后端 MergePreservingSensitiveCreds 保留旧值。
+      if (newAPIUpstreamEnabled.value) {
+        if (newAPIAccessToken.value.trim()) {
+          newCredentials.newapi_access_token = newAPIAccessToken.value.trim()
+        }
+        newCredentials.newapi_user_id = newAPIUserID.value.trim()
+      } else {
+        delete newCredentials.newapi_access_token
+        delete newCredentials.newapi_user_id
       }
 
       // 国产供应商：模式与协议写入凭据（决定额度/余额探测与转发端点/格式）。
@@ -6706,6 +6946,23 @@ const handleSubmit = async () => {
         newExtra.upstream_request_id_header = nextUpstreamRequestIdHeader
       } else {
         delete newExtra.upstream_request_id_header
+      }
+      updatePayload.extra = newExtra
+    }
+
+    // NewAPI 上游模式：mode/group 走 extra。
+    if (props.account.type === 'apikey') {
+      const baseExtra =
+        (updatePayload.extra as Record<string, unknown>) ||
+        (props.account.extra as Record<string, unknown>) ||
+        {}
+      const newExtra: Record<string, unknown> = { ...baseExtra }
+      if (newAPIUpstreamEnabled.value) {
+        newExtra.newapi_upstream_enabled = true
+        newExtra.newapi_group = newAPIGroup.value
+      } else {
+        delete newExtra.newapi_upstream_enabled
+        delete newExtra.newapi_group
       }
       updatePayload.extra = newExtra
     }

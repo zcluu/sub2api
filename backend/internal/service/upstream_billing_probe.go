@@ -729,6 +729,19 @@ func (s *UpstreamBillingProbeService) PreviewGroup(ctx context.Context, account 
 	if !isUpstreamBillingProbeAccount(account) && !legacyRelay {
 		return nil, ErrUpstreamBillingProbeAccountInvalid
 	}
+	if isNewAPIUpstreamAccount(account) {
+		groups, err := s.ListNewAPIGroups(ctx, account)
+		if err != nil {
+			return nil, infraerrors.New(http.StatusBadGateway, "UPSTREAM_GROUP_PREVIEW_FAILED", "Could not read group information from the upstream")
+		}
+		selected := strings.TrimSpace(account.GetExtraString(NewAPIGroupExtraKey))
+		for _, group := range groups {
+			if group.Name == selected {
+				return &BillingGroupInfo{Name: group.Name, Description: group.Description}, nil
+			}
+		}
+		return &BillingGroupInfo{}, nil
+	}
 	reply, err := s.fetchBilling(ctx, account, true, s.currentTime())
 	if errors.Is(err, errBillingUnsupported) {
 		return &BillingGroupInfo{}, nil
@@ -786,7 +799,13 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	now := s.currentTime().UTC()
 	groupSync, _ := account.Extra[UpstreamBillingGroupSyncEnabledExtraKey].(bool)
 	includeGroup := groupSync && upstreamBillingProbeEnabled(account)
-	reply, err := s.fetchBilling(ctx, account, includeGroup, now)
+	var reply upstreamBillingReply
+	var err error
+	if isNewAPIUpstreamAccount(account) {
+		reply, err = s.fetchNewAPIBilling(ctx, account, now)
+	} else {
+		reply, err = s.fetchBilling(ctx, account, includeGroup, now)
+	}
 	if errors.Is(err, ErrUpstreamBillingProbeIdentityChanged) {
 		return nil, err
 	}

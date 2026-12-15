@@ -7,9 +7,16 @@ import {
   setPlatformCatalog
 } from '@/constants/platformCatalog'
 
-const { updateAccountMock, checkMixedChannelRiskMock, previewUpstreamGroup, authIsSimpleMode } = vi.hoisted(() => ({
+const {
+  updateAccountMock,
+  checkMixedChannelRiskMock,
+  previewUpstreamGroup,
+  fetchNewAPIGroupsMock,
+  authIsSimpleMode
+} = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
   previewUpstreamGroup: vi.fn(),
+  fetchNewAPIGroupsMock: vi.fn(),
   checkMixedChannelRiskMock: vi.fn(),
   authIsSimpleMode: { value: true }
 }))
@@ -35,6 +42,7 @@ vi.mock('@/api/admin', () => ({
     accounts: {
       update: updateAccountMock,
       previewUpstreamGroup,
+      fetchNewAPIGroups: fetchNewAPIGroupsMock,
       checkMixedChannelRisk: checkMixedChannelRiskMock
     },
     settings: {
@@ -1560,6 +1568,115 @@ describe('EditAccountModal', () => {
     expect(payload?.upstream_billing_probe_enabled).toBe(true)
     expect(payload?.upstream_billing_rate_sync_enabled).toBe(false)
     expect(payload?.rate_multiplier).toBe(1)
+  })
+
+  it('loads NewAPI groups for a saved account and keeps the selected group on save', async () => {
+    const account = buildAccount()
+    account.credentials = {
+      api_key: 'sk-test',
+      base_url: 'https://xcpcai.com/v1',
+      newapi_user_id: '34'
+    }
+    account.extra = {
+      newapi_upstream_enabled: true,
+      newapi_group: 'ChatGPT'
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+    fetchNewAPIGroupsMock.mockReset().mockResolvedValue([
+      { name: 'ChatGPT', ratio: 0.08 },
+      { name: 'Image', ratio: 1 }
+    ])
+
+    const wrapper = mountModal(account)
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await flushPromises()
+
+    expect(fetchNewAPIGroupsMock).toHaveBeenCalledWith({ account_id: account.id }, expect.anything())
+    const select = wrapper.get<HTMLSelectElement>('[data-testid="newapi-group"]')
+    expect(select.element.value).toBe('ChatGPT')
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload?.extra).toMatchObject({
+      newapi_upstream_enabled: true,
+      newapi_group: 'ChatGPT'
+    })
+    expect(payload?.credentials.newapi_user_id).toBe('34')
+    expect(payload?.credentials).not.toHaveProperty('newapi_access_token')
+    wrapper.unmount()
+  })
+
+  it('disabling NewAPI clears its fields and turns off rate sync', async () => {
+    const account = buildAccount()
+    account.credentials = {
+      api_key: 'sk-test',
+      base_url: 'https://xcpcai.com/v1',
+      newapi_user_id: '34'
+    }
+    account.extra = {
+      newapi_upstream_enabled: true,
+      newapi_group: 'ChatGPT',
+      upstream_billing_probe_enabled: true,
+      upstream_billing_rate_sync_enabled: true
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+    fetchNewAPIGroupsMock.mockReset().mockResolvedValue([{ name: 'ChatGPT', ratio: 0.08 }])
+
+    const wrapper = mountModal(account)
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await flushPromises()
+    expect(
+      wrapper.get('[data-testid="upstream-billing-rate-sync"]').attributes('aria-checked')
+    ).toBe('true')
+
+    await wrapper.get('[data-testid="newapi-upstream-enabled"]').trigger('click')
+    expect(wrapper.find('[data-testid="newapi-access-token"]').exists()).toBe(false)
+    expect(
+      wrapper.get('[data-testid="upstream-billing-rate-sync"]').attributes('aria-checked')
+    ).toBe('false')
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload?.extra).not.toHaveProperty('newapi_upstream_enabled')
+    expect(payload?.extra).not.toHaveProperty('newapi_group')
+    expect(payload?.credentials).not.toHaveProperty('newapi_user_id')
+    expect(payload?.credentials).not.toHaveProperty('newapi_access_token')
+    wrapper.unmount()
+  })
+
+  it('locks rate sync when NewAPI is enabled without a selected group', async () => {
+    const account = buildAccount()
+    account.credentials = {
+      api_key: 'sk-test',
+      base_url: 'https://xcpcai.com/v1',
+      newapi_user_id: '34'
+    }
+    account.extra = {
+      newapi_upstream_enabled: true,
+      newapi_group: ''
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+    fetchNewAPIGroupsMock.mockReset().mockResolvedValue([{ name: 'ChatGPT', ratio: 0.08 }])
+
+    const wrapper = mountModal(account)
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="newapi-rate-sync-locked-hint"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="upstream-billing-rate-sync"]').trigger('click')
+    expect(
+      wrapper.get('[data-testid="upstream-billing-rate-sync"]').attributes('aria-checked')
+    ).toBe('false')
+    wrapper.unmount()
   })
 
   it('clears OpenAI APIKey Responses override when set back to auto', async () => {

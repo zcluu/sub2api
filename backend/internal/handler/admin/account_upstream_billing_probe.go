@@ -149,6 +149,72 @@ func (h *AccountHandler) PreviewUpstreamGroup(c *gin.Context) {
 	response.Success(c, group)
 }
 
+// ListNewAPIGroups reads NewAPI groups for a saved account or draft credentials.
+func (h *AccountHandler) ListNewAPIGroups(c *gin.Context) {
+	if h.upstreamBillingProbe == nil {
+		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)
+		return
+	}
+	var req struct {
+		AccountID   int64  `json:"account_id" binding:"min=0"`
+		Platform    string `json:"platform"`
+		BaseURL     string `json:"base_url"`
+		AccessToken string `json:"access_token"`
+		UserID      string `json:"user_id"`
+		ProxyID     *int64 `json:"proxy_id" binding:"omitempty,gt=0"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid NewAPI group request")
+		return
+	}
+	ctx := c.Request.Context()
+	var account *service.Account
+	if req.AccountID > 0 {
+		if req.Platform != "" || req.BaseURL != "" || req.AccessToken != "" || req.UserID != "" || req.ProxyID != nil {
+			response.BadRequest(c, "Use either a saved account or draft credentials")
+			return
+		}
+		var err error
+		account, err = h.adminService.GetAccount(ctx, req.AccountID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	} else {
+		if !service.IsUpstreamBillingProbeIdentity(req.Platform, service.AccountTypeAPIKey) ||
+			strings.TrimSpace(req.BaseURL) == "" ||
+			strings.TrimSpace(req.AccessToken) == "" ||
+			strings.TrimSpace(req.UserID) == "" {
+			response.BadRequest(c, "A supported platform, base URL, access token and user ID are required")
+			return
+		}
+		account = &service.Account{
+			Platform: req.Platform,
+			Type:     service.AccountTypeAPIKey,
+			ProxyID:  req.ProxyID,
+			Credentials: map[string]any{
+				"base_url":                             strings.TrimSpace(req.BaseURL),
+				service.NewAPIAccessTokenCredentialKey: strings.TrimSpace(req.AccessToken),
+				service.NewAPIUserIDCredentialKey:      strings.TrimSpace(req.UserID),
+			},
+		}
+		if req.ProxyID != nil {
+			proxy, err := h.adminService.GetProxy(ctx, *req.ProxyID)
+			if err != nil {
+				response.ErrorFrom(c, err)
+				return
+			}
+			account.Proxy = proxy
+		}
+	}
+	groups, err := h.upstreamBillingProbe.ListNewAPIGroups(ctx, account)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"groups": groups})
+}
+
 func (h *AccountHandler) ProbeUpstreamBillingBatch(c *gin.Context) {
 	if h.upstreamBillingProbe == nil {
 		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)

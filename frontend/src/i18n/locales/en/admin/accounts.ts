@@ -396,7 +396,24 @@ export default {
         noEligibleAccounts: 'Select API key accounts',
         batchLimit: 'A batch can probe at most 20 accounts',
         batchCompleted: 'Probed {count} account(s)',
-        batchPartial: 'Probe partially completed: {success} succeeded, {failed} failed'
+        batchPartial: 'Probe partially completed: {success} succeeded, {failed} failed',
+        newAPIUpstream: {
+          enable: 'NewAPI upstream',
+          enableHint: 'This account points to a NewAPI service. After enabling, provide the dashboard Access Token and user ID, then pick a group before syncing the upstream rate.',
+          accessToken: 'Access Token',
+          accessTokenPlaceholder: 'NewAPI dashboard Access Token',
+          accessTokenKeepHint: 'Leave blank to keep the saved Access Token',
+          userID: 'User ID',
+          userIDPlaceholder: 'NewAPI user ID (New-Api-User)',
+          group: 'Group',
+          groupPlaceholder: 'Select a group',
+          groupHint: 'Enter the Access Token and user ID to load the group list automatically.',
+          loading: 'Loading groups…',
+          noGroups: 'No usable groups found',
+          fetchFailed: 'Failed to load groups. Check the URL, Access Token and user ID.',
+          incomplete: 'Enter the Access Token, user ID and select a group',
+          rateSyncNeedsConfig: 'Complete the NewAPI upstream configuration and pick a group before enabling rate sync'
+        }
       },
       allPrivacyModes: 'All Privacy States',
       privacyUnset: 'Unset',

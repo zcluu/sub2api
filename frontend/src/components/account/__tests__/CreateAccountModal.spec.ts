@@ -11,6 +11,7 @@ const {
   createAccountMock,
   probeUpstreamBillingMock,
   previewUpstreamGroup,
+  fetchNewAPIGroupsMock,
   syncUpstreamModelsMock,
   showWarningMock,
   importCodexSessionMock,
@@ -20,6 +21,7 @@ const {
   createAccountMock: vi.fn(),
   probeUpstreamBillingMock: vi.fn(),
   previewUpstreamGroup: vi.fn(),
+  fetchNewAPIGroupsMock: vi.fn(),
   syncUpstreamModelsMock: vi.fn(),
   showWarningMock: vi.fn(),
   importCodexSessionMock: vi.fn(),
@@ -49,6 +51,7 @@ vi.mock('@/api/admin', () => ({
       create: createAccountMock,
       probeUpstreamBilling: probeUpstreamBillingMock,
       previewUpstreamGroup,
+      fetchNewAPIGroups: fetchNewAPIGroupsMock,
       syncUpstreamModels: syncUpstreamModelsMock,
       checkMixedChannelRisk: vi.fn().mockResolvedValue({ has_risk: false }),
       importCodexSession: importCodexSessionMock,
@@ -260,6 +263,50 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await flushPromises()
     expect(createAccountMock.mock.calls[0]?.[0]).toMatchObject({
       upstream_billing_group_sync_enabled: true, upstream_billing_probe_enabled: true
+    })
+    wrapper.unmount()
+  })
+
+  it('creates a NewAPI account after loading and selecting a group', async () => {
+    fetchNewAPIGroupsMock.mockReset().mockResolvedValue([{ name: 'ChatGPT', ratio: 0.08 }])
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('newapi')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-key')
+
+    await wrapper.get('[data-testid="newapi-upstream-enabled"]').trigger('click')
+    await wrapper.get('[data-testid="newapi-access-token"]').setValue('dash-token')
+    await wrapper.get('[data-testid="newapi-user-id"]').setValue('34')
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await flushPromises()
+
+    expect(fetchNewAPIGroupsMock).toHaveBeenCalledWith(
+      {
+        platform: 'openai',
+        base_url: 'https://api.openai.com',
+        access_token: 'dash-token',
+        user_id: '34',
+        proxy_id: null
+      },
+      expect.anything()
+    )
+
+    const select = wrapper.get('[data-testid="newapi-group"]')
+    expect((select.element as HTMLSelectElement).value).toBe('')
+    await select.setValue('ChatGPT')
+
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    const payload = createAccountMock.mock.calls[0]?.[0]
+    expect(payload.credentials).toMatchObject({
+      newapi_access_token: 'dash-token',
+      newapi_user_id: '34'
+    })
+    expect(payload.extra).toMatchObject({
+      newapi_upstream_enabled: true,
+      newapi_group: 'ChatGPT'
     })
     wrapper.unmount()
   })

@@ -240,7 +240,24 @@ export default {
         noEligibleAccounts: '请选择 API Key 账号',
         batchLimit: '每次最多探测 20 个账号',
         batchCompleted: '已完成 {count} 个账号的倍率探测',
-        batchPartial: '倍率探测部分完成：成功 {success} 个，失败 {failed} 个'
+        batchPartial: '倍率探测部分完成：成功 {success} 个，失败 {failed} 个',
+        newAPIUpstream: {
+          enable: 'NewAPI 上游',
+          enableHint: '该账号指向一个 NewAPI 服务。开启后需填写后台 Access Token 与用户 ID，并选择分组后才能同步上游倍率。',
+          accessToken: 'Access Token',
+          accessTokenPlaceholder: 'NewAPI 后台 Access Token',
+          accessTokenKeepHint: '留空表示保留当前已保存的 Access Token',
+          userID: '用户 ID',
+          userIDPlaceholder: 'NewAPI 用户 ID（New-Api-User）',
+          group: '分组',
+          groupPlaceholder: '请选择分组',
+          groupHint: '填好 Access Token 和用户 ID 后会自动拉取分组列表。',
+          loading: '正在拉取分组…',
+          noGroups: '未获取到可用分组',
+          fetchFailed: '拉取分组失败，请检查地址、Access Token 和用户 ID',
+          incomplete: '请完整填写 Access Token、用户 ID 并选择分组',
+          rateSyncNeedsConfig: '需先完整配置 NewAPI 上游并选择分组，才能开启倍率同步'
+        }
       },
       allPrivacyModes: '全部Privacy状态',
       privacyUnset: '未设置',

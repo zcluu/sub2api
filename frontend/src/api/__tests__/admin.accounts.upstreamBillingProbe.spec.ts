@@ -11,6 +11,7 @@ vi.mock('@/api/client', () => ({
 }))
 
 import {
+  fetchNewAPIGroups,
   getUpstreamBillingProbeSettings,
   previewUpstreamGroup,
   probeUpstreamBilling,
@@ -59,5 +60,20 @@ describe('admin account upstream billing probe API', () => {
     post.mockResolvedValueOnce({ data: { group_name: '标准组', group_description: '' } })
     await expect(previewUpstreamGroup(source)).resolves.toEqual({ name: '标准组' })
     expect(post).toHaveBeenCalledWith('/admin/accounts/upstream-billing-probe/group-preview', source, { signal: undefined })
+  })
+
+  it('fetches NewAPI groups from the dedicated endpoint', async () => {
+    const source = {
+      platform: 'openai',
+      base_url: 'https://xcpcai.com/v1',
+      access_token: 'tok',
+      user_id: '34',
+      proxy_id: null
+    }
+    const groups = [{ name: 'ChatGPT', ratio: 0.08, description: 'ChatGPT group' }]
+    post.mockResolvedValueOnce({ data: { groups } })
+
+    await expect(fetchNewAPIGroups(source)).resolves.toEqual(groups)
+    expect(post).toHaveBeenCalledWith('/admin/accounts/newapi/group-list', source, { signal: undefined })
   })
 })

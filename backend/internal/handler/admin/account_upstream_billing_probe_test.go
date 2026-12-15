@@ -21,8 +21,25 @@ func setupUpstreamBillingProbeRouter() *gin.Engine {
 	router.GET("/admin/accounts/upstream-billing-probe/settings", handler.GetUpstreamBillingProbeSettings)
 	router.POST("/admin/accounts/upstream-billing-probe/batch", handler.ProbeUpstreamBillingBatch)
 	router.POST("/admin/accounts/upstream-billing-probe/group-preview", handler.PreviewUpstreamGroup)
+	router.POST("/admin/accounts/newapi/group-list", handler.ListNewAPIGroups)
 	router.PUT("/admin/accounts/:id/upstream-billing-probe", handler.SetUpstreamBillingProbeEnabled)
 	return router
+}
+
+func TestAccountHandlerListNewAPIGroupsRejectsIncompleteRequests(t *testing.T) {
+	router := setupUpstreamBillingProbeRouter()
+	for _, body := range []string{
+		`{"platform":"openai","base_url":"https://xcpcai.com/v1","access_token":"tok"}`,
+		`{"platform":"openai","base_url":"https://xcpcai.com/v1","user_id":"34"}`,
+		`{"platform":"openai","access_token":"tok","user_id":"34"}`,
+		`{"account_id":7,"access_token":"tok"}`,
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/admin/accounts/newapi/group-list", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code, body)
+	}
 }
 
 func TestAccountHandlerUpstreamBillingGroupPreviewKeepsStoredCredentialsBound(t *testing.T) {

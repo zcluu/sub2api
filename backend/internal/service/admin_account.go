@@ -494,6 +494,8 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 	if input.Platform == PlatformOllamaCloud && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("ollama_cloud accounts only support apikey credentials")
 	}
+	newAPIRequested := readNewAPIBoolExtra(accountExtra, NewAPIUpstreamEnabledExtraKey)
+	newAPIGroupRequested, _ := accountExtra[NewAPIGroupExtraKey].(string)
 	// Probe/session state is system-managed. Only explicit account settings can enable it.
 	if input.Platform == PlatformOpenAI && input.Type == AccountTypeAPIKey && accountExtra[OpenAIIgnoreDefaultServiceTierDowngradeExtraKey] == true {
 		if err := validateOpenAITierEndpoint(input.Credentials); err != nil {
@@ -504,6 +506,8 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 	delete(accountExtra, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(accountExtra, UpstreamBillingGroupSyncEnabledExtraKey)
 	delete(accountExtra, UpstreamBillingProbeExtraKey)
+	delete(accountExtra, NewAPIUpstreamEnabledExtraKey)
+	delete(accountExtra, NewAPIGroupExtraKey)
 	delete(accountExtra, OllamaCloudUsageSessionExtraKey)
 	delete(accountExtra, OllamaCloudUsageAutoRefreshExtraKey)
 	delete(accountExtra, OllamaCloudUsageSnapshotExtraKey)
@@ -522,6 +526,18 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		Priority:    input.Priority,
 		Status:      StatusActive,
 		Schedulable: true,
+	}
+	// NewAPI mode is opt-in and must be fully configured before it can be saved.
+	// Managed keys were stripped above; only re-add them for a valid configuration.
+	if newAPIRequested {
+		if !newAPIUpstreamConfigComplete(input.Type, input.Credentials, newAPIGroupRequested) {
+			return nil, ErrNewAPIUpstreamIncomplete
+		}
+		if account.Extra == nil {
+			account.Extra = make(map[string]any)
+		}
+		account.Extra[NewAPIUpstreamEnabledExtraKey] = true
+		account.Extra[NewAPIGroupExtraKey] = strings.TrimSpace(newAPIGroupRequested)
 	}
 	groupSync := input.GroupSyncEnabled != nil && *input.GroupSyncEnabled
 	if groupSync && input.ProbeEnabled != nil && !*input.ProbeEnabled {
@@ -723,6 +739,8 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	}
 	previousTierEndpoint := account.GetCredential("base_url")
 	previousProbeIdentity := upstreamBillingProbeIdentity(account)
+	wasNewAPIEnabled := isNewAPIUpstreamEnabled(account)
+	previousNewAPIIdentity := newAPIUpstreamIdentity(account)
 	previousOllamaUsageIdentity := ollamaCloudUsageIdentity(account)
 	previousOpenCodeUsageIdentity := openCodeGoUsageIdentity(account)
 	// 安全/身份不变量(影子账号):通用更新路径被 edit/re-auth/refresh/batch 共用,
@@ -861,6 +879,60 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if input.Extra == nil {
 		account.Extra = prepareCodexFingerprintExtraForUpdate(account, account.Extra)
 	}
+
+	// NewAPI 上游模式：mode/group 由表单显式控制，token/ID 走 credentials 合并。
+	// 关闭模式时清空 token/ID/group 并强制关闭倍率同步；开启时必须配置完整。
+	wantNewAPIEnabled := wasNewAPIEnabled
+	wantNewAPIGroup := account.GetExtraString(NewAPIGroupExtraKey)
+	if input.Extra != nil {
+		if raw, present := input.Extra[NewAPIUpstreamEnabledExtraKey]; present {
+			enabled, ok := raw.(bool)
+			if !ok {
+				if s, isString := raw.(string); isString {
+					enabled = strings.EqualFold(strings.TrimSpace(s), "true")
+					ok = true
+				}
+			}
+			if !ok {
+				return nil, infraerrors.BadRequest("INVALID_NEWAPI_UPSTREAM_ENABLED", "newapi_upstream_enabled must be a boolean")
+			}
+			wantNewAPIEnabled = enabled
+		}
+		if raw, present := input.Extra[NewAPIGroupExtraKey]; present && raw != nil {
+			group, ok := raw.(string)
+			if !ok {
+				return nil, infraerrors.BadRequest("INVALID_NEWAPI_GROUP", "newapi_group must be a string")
+			}
+			wantNewAPIGroup = group
+		}
+	}
+	wantNewAPIGroup = strings.TrimSpace(wantNewAPIGroup)
+	if wantNewAPIEnabled {
+		if !newAPIUpstreamConfigComplete(account.Type, account.Credentials, wantNewAPIGroup) {
+			return nil, ErrNewAPIUpstreamIncomplete
+		}
+		if account.Extra == nil {
+			account.Extra = make(map[string]any)
+		}
+		account.Extra[NewAPIUpstreamEnabledExtraKey] = true
+		account.Extra[NewAPIGroupExtraKey] = wantNewAPIGroup
+	} else {
+		// Only a real enabled→disabled transition revokes rate sync; maintenance
+		// updates on a non-NewAPI account must not silently disable it.
+		if wasNewAPIEnabled {
+			disabled := false
+			requestedRateSyncEnabledUpdate = &disabled
+		}
+		if account.Extra != nil {
+			delete(account.Extra, NewAPIUpstreamEnabledExtraKey)
+			delete(account.Extra, NewAPIGroupExtraKey)
+		}
+		if account.Credentials != nil {
+			delete(account.Credentials, NewAPIAccessTokenCredentialKey)
+			delete(account.Credentials, NewAPIUserIDCredentialKey)
+		}
+	}
+
 	if groupSyncUpdate != nil && *groupSyncUpdate {
 		if requestedProbeEnabledUpdate != nil && !*requestedProbeEnabledUpdate {
 			return nil, ErrUpstreamBillingGroupSyncRequiresProbe
@@ -918,6 +990,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 			delete(account.Extra, UpstreamBillingRateSyncEnabledExtraKey)
 			delete(account.Extra, UpstreamBillingGroupSyncEnabledExtraKey)
 		}
+	}
+	// NewAPI token/user-ID/group swaps reuse the same probe identity; invalidate
+	// the stale snapshot so a rate from the previous group cannot linger.
+	if !reflect.DeepEqual(previousNewAPIIdentity, newAPIUpstreamIdentity(account)) && account.Extra != nil {
+		delete(account.Extra, UpstreamBillingProbeExtraKey)
 	}
 	if account.Extra != nil {
 		if !IsOllamaCloudUsageAccount(account) {
@@ -1103,6 +1180,8 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	delete(updates, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(updates, UpstreamBillingGroupSyncEnabledExtraKey)
 	delete(updates, UpstreamBillingProbeExtraKey)
+	delete(updates, NewAPIUpstreamEnabledExtraKey)
+	delete(updates, NewAPIGroupExtraKey)
 	delete(updates, OllamaCloudUsageSessionExtraKey)
 	delete(updates, OllamaCloudUsageAutoRefreshExtraKey)
 	delete(updates, OllamaCloudUsageSnapshotExtraKey)
@@ -1175,6 +1254,8 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	delete(input.Extra, UpstreamBillingRateSyncEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingGroupSyncEnabledExtraKey)
 	delete(input.Extra, UpstreamBillingProbeExtraKey)
+	delete(input.Extra, NewAPIUpstreamEnabledExtraKey)
+	delete(input.Extra, NewAPIGroupExtraKey)
 	delete(input.Extra, OllamaCloudUsageSessionExtraKey)
 	delete(input.Extra, OllamaCloudUsageAutoRefreshExtraKey)
 	delete(input.Extra, OllamaCloudUsageSnapshotExtraKey)
