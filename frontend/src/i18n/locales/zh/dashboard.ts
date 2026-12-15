@@ -445,6 +445,7 @@ export default {
     webSearchCalls: '网页搜索次数',
     webSearchCallUnit: ' 次',
     webSearchCostHint: '上游服务端网页搜索的附加费用（已包含在总费用中）',
+    webSearchSurchargeTooltip: '包含工具调度费用',
     imageSizeSource: '尺寸来源',
     imageSizeBreakdown: '尺寸明细',
     imageSizeSourceOutput: '上游输出',

@@ -229,6 +229,26 @@
                 :title="t('admin.usage.longContextPricingTooltip')"
                 class="inline-flex items-center rounded px-1 py-px text-[10px] font-semibold leading-tight bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/30"
               >{{ t('admin.usage.longContext') }}</span>
+              <HelpTooltip
+                v-if="(row.search_count ?? 0) > 0"
+                :content="t('usage.webSearchSurchargeTooltip')"
+                width-class="w-48"
+              >
+                <template #trigger>
+                  <span
+                    data-testid="web-search-surcharge-marker"
+                    role="img"
+                    :aria-label="t('usage.webSearchSurchargeTooltip')"
+                    tabindex="0"
+                    class="relative inline-flex h-5 min-w-5 cursor-help items-center justify-center rounded-full border border-amber-500/40 bg-amber-500/10 px-1 text-amber-600 dark:text-amber-400"
+                  >
+                    <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" />
+                    </svg>
+                    <span class="absolute -right-0.5 -top-0.5 text-[9px] font-bold leading-none" aria-hidden="true">+</span>
+                  </span>
+                </template>
+              </HelpTooltip>
               <!-- Cost Detail Tooltip -->
               <div
                 class="group relative"
@@ -652,6 +672,7 @@ function cacheCostHint(row: UsageCostRow | null | undefined): string {
 
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'

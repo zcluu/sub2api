@@ -36,6 +36,7 @@ const messages: Record<string, string> = {
   'usage.outputTps': 'Output TPS',
   'admin.usage.userDeletedBadge': 'Deleted',
   'usage.costDetails': 'Cost Breakdown',
+  'usage.webSearchSurchargeTooltip': 'Includes tool dispatch fees',
   'admin.usage.inputCost': 'Input Cost',
   'admin.usage.outputCost': 'Output Cost',
   'admin.usage.cacheCreationCost': 'Cache Creation Cost',
@@ -237,6 +238,32 @@ describe('admin UsageTable tooltip', () => {
     expect(wrapper.find('[data-request-id="req-long-context-disabled"] [data-testid="long-context-billing-marker"]').exists()).toBe(false)
     expect(wrapper.find('[data-request-id="req-long-context-absent"] [data-testid="long-context-billing-marker"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('x2')
+  })
+
+  it('marks only rows with web search calls and explains the surcharge on hover', async () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          { ...baseImageRow, request_id: 'req-web-search', search_count: 2, search_cost: 0.01 },
+          { ...baseImageRow, request_id: 'req-no-search', search_count: 0 },
+        ],
+        loading: false,
+        columns: [],
+      },
+      global: {
+        stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true },
+      },
+    })
+
+    const markers = wrapper.findAll('[data-testid="web-search-surcharge-marker"]')
+    expect(markers).toHaveLength(1)
+    expect(markers[0].attributes('aria-label')).toBe('Includes tool dispatch fees')
+    const trigger = wrapper.get('[data-request-id="req-web-search"] [data-testid="web-search-surcharge-marker"]')
+      .element.parentElement as HTMLElement
+    trigger.dispatchEvent(new MouseEvent('mouseenter'))
+    await nextTick()
+    expect(wrapper.get('.fixed').text()).toBe('Includes tool dispatch fees')
+    wrapper.unmount()
   })
 
   it('keeps the request type badge and adds a separate badge only for native compaction rows', () => {
