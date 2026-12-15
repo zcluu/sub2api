@@ -440,6 +440,7 @@ export default {
     webSearchCalls: 'Web Search Calls',
     webSearchCallUnit: ' calls',
     webSearchCostHint: 'Additive charge for upstream server-side web search (already included in the total)',
+    webSearchSurchargeTooltip: 'Includes tool dispatch fees',
     imageSizeSource: 'Size source',
     imageSizeBreakdown: 'Size breakdown',
     imageSizeSourceOutput: 'Upstream output',
