@@ -709,3 +709,130 @@ describe('UsageView subscription feature flag', () => {
     wrapper.unmount()
   })
 })
+
+describe('user UsageView silent auto refresh', () => {
+  const log = (id: number) => ({ ...usageLog, id, request_id: `req-${id}` })
+
+  const mountWithAutoRefresh = () => mount(UsageView, {
+    global: {
+      stubs: {
+        AppLayout: simpleStub,
+        Pagination: true,
+        Select: true,
+        DateRangePicker: true,
+        Icon: true,
+        UsageStatsCards: { name: 'UsageStatsCards', props: ['stats'], template: '<div />' },
+        UsageTable: { ...chartStub, props: ['columns'] },
+        UserErrorRequestsTable: { name: 'UserErrorRequestsTable', props: ['rows', 'total', 'loading'], template: '<div />' },
+        ModelDistributionChart: chartStub,
+        GroupDistributionChart: chartStub,
+        EndpointDistributionChart: chartStub,
+        TokenUsageTrend: chartStub,
+        AutoRefreshButton: true,
+      },
+    },
+  })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    localStorage.removeItem('user-usage-auto-refresh')
+    query.mockReset().mockResolvedValue({ items: [usageLog], total: 1, pages: 1 })
+    getStats.mockReset().mockResolvedValue({
+      total_requests: 1,
+      total_input_tokens: 10,
+      total_output_tokens: 20,
+      total_cache_tokens: 0,
+      total_tokens: 30,
+      total_cost: 0.1,
+      total_actual_cost: 0.08,
+      average_duration_ms: 12,
+      endpoints: [],
+      upstream_endpoints: [],
+      endpoint_paths: [],
+    })
+    getDashboardModels.mockReset().mockResolvedValue({
+      models: [{ model: 'gpt-5.4', requests: 1, input_tokens: 10, output_tokens: 20, cache_creation_tokens: 0, cache_read_tokens: 0, total_tokens: 30, cost: 0.1, actual_cost: 0.08 }],
+      start_date: '2026-03-08',
+      end_date: '2026-03-08',
+    })
+    getDashboardSnapshotV2.mockReset().mockResolvedValue({
+      generated_at: '2026-03-08T00:00:00Z',
+      start_date: '2026-03-08',
+      end_date: '2026-03-08',
+      granularity: 'hour',
+      trend: [],
+      groups: [],
+    })
+    listMyErrorRequests.mockReset().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
+    list.mockReset().mockResolvedValue({ items: [], total: 0, page: 1, page_size: 100, pages: 0 })
+    getAvailable.mockReset().mockResolvedValue([])
+    showError.mockReset()
+  })
+
+  afterEach(() => {
+    localStorage.removeItem('user-usage-auto-refresh')
+    vi.useRealTimers()
+  })
+
+  it('hot-merges usage rows by id without clearing items or showing loading', async () => {
+    query.mockResolvedValueOnce({ items: [usageLog], total: 1, pages: 1 })
+    const wrapper = mountWithAutoRefresh()
+    await flushPromises()
+
+    const firstRow = (wrapper.vm as any).usageLogs[0]
+    expect(firstRow.id).toBe(1)
+
+    let resolveSecond!: (value: any) => void
+    query.mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve }))
+    ;(wrapper.vm as any).refreshData({ silent: true })
+    await flushPromises()
+
+    expect((wrapper.vm as any).loading).toBe(false)
+    expect((wrapper.vm as any).usageLogs).toHaveLength(1)
+    expect((wrapper.vm as any).usageLogs[0]).toBe(firstRow)
+
+    resolveSecond({ items: [log(2), usageLog], total: 2, pages: 1 })
+    await flushPromises()
+
+    const rows = (wrapper.vm as any).usageLogs
+    expect(rows.map((row: any) => row.id)).toEqual([2, 1])
+    expect(rows[1]).toBe(firstRow)
+    expect((wrapper.vm as any).loading).toBe(false)
+
+    query.mockResolvedValueOnce({ items: [usageLog], total: 1, pages: 1 })
+    ;(wrapper.vm as any).refreshData({ silent: true })
+    await flushPromises()
+    expect((wrapper.vm as any).usageLogs.map((row: any) => row.id)).toEqual([1])
+
+    const beforeNoop = (wrapper.vm as any).usageLogs
+    query.mockResolvedValueOnce({ items: [usageLog], total: 1, pages: 1 })
+    ;(wrapper.vm as any).refreshData({ silent: true })
+    await flushPromises()
+    expect((wrapper.vm as any).usageLogs).toBe(beforeNoop)
+    wrapper.unmount()
+  })
+
+  it('honors saved settings and silently refreshes the whole page on the interval', async () => {
+    localStorage.setItem('user-usage-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 10 }))
+
+    const wrapper = mountWithAutoRefresh()
+    await flushPromises()
+    expect((wrapper.vm as any).usageStats).not.toBeNull()
+
+    query.mockClear()
+    getStats.mockClear()
+    getDashboardModels.mockClear()
+    getDashboardSnapshotV2.mockClear()
+
+    vi.advanceTimersByTime(10_000)
+    await flushPromises()
+
+    expect(query).toHaveBeenCalledTimes(1)
+    expect(getStats).toHaveBeenCalledTimes(1)
+    expect(getDashboardModels).toHaveBeenCalledTimes(1)
+    expect(getDashboardSnapshotV2).toHaveBeenCalledTimes(1)
+    expect((wrapper.vm as any).loading).toBe(false)
+    expect((wrapper.vm as any).usageStats).not.toBeNull()
+    wrapper.unmount()
+  })
+})

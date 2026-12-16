@@ -21,7 +21,7 @@
             <div class="ml-auto flex items-center gap-2">
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.dashboard.granularity') }}:</span>
               <div class="w-28">
-                <Select v-model="granularity" :options="granularityOptions" @change="loadChartData" />
+                <Select v-model="granularity" :options="granularityOptions" @change="() => loadChartData()" />
               </div>
             </div>
           </div>
@@ -131,7 +131,15 @@
           </div>
 
           <div class="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
-            <button type="button" @click="refreshData" :disabled="activeTab === 'errors' ? errorLoading : loading" class="btn btn-secondary">
+            <AutoRefreshButton
+              :enabled="autoRefresh.enabled.value"
+              :interval-seconds="autoRefresh.intervalSeconds.value"
+              :countdown="autoRefresh.countdown.value"
+              :intervals="autoRefresh.intervals"
+              @update:enabled="autoRefresh.setEnabled"
+              @update:interval="autoRefresh.setInterval"
+            />
+            <button type="button" @click="() => refreshData()" :disabled="activeTab === 'errors' ? errorLoading : loading" class="btn btn-secondary">
               {{ t('common.refresh') }}
             </button>
             <button type="button" @click="resetFilters" class="btn btn-secondary">
@@ -233,6 +241,8 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import AutoRefreshButton from '@/components/common/AutoRefreshButton.vue'
+import { useAutoRefresh } from '@/composables/useAutoRefresh'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'
@@ -263,6 +273,7 @@ import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 const { t } = useI18n()
 const appStore = useAppStore()
 
+type RefreshOptions = { silent?: boolean }
 type DistributionMetric = 'tokens' | 'actual_cost'
 type EndpointSource = 'inbound' | 'upstream' | 'path'
 
@@ -449,32 +460,58 @@ const buildUsageListParams = (page: number, pageSize: number): UsageQueryParams 
   sort_order: sortState.sort_order,
 })
 
-const loadLogs = async () => {
+// 使用记录只追加、不可变，按 id 合并实现热刷新：未变化的行复用原对象，
+// 避免表格骨架屏和虚拟列表重新测量；服务端顺序决定最终展示顺序。
+const mergeUsageLogsIncrementally = (nextRows: UsageLog[]) => {
+  const currentRows = usageLogs.value
+  const currentByID = new Map(currentRows.map((row) => [row.id, row]))
+  let changed = nextRows.length !== currentRows.length
+  const mergedRows = nextRows.map((nextRow) => {
+    const currentRow = currentByID.get(nextRow.id)
+    if (!currentRow) {
+      changed = true
+      return nextRow
+    }
+    return currentRow
+  })
+  if (!changed) {
+    for (let i = 0; i < mergedRows.length; i += 1) {
+      if (mergedRows[i].id !== currentRows[i]?.id) {
+        changed = true
+        break
+      }
+    }
+  }
+  if (changed) usageLogs.value = mergedRows
+}
+
+const loadLogs = async ({ silent = false }: RefreshOptions = {}) => {
   abortController?.abort()
   const controller = new AbortController()
   abortController = controller
-  loading.value = true
+  if (!silent) loading.value = true
   try {
     const res = await usageAPI.query(buildUsageListParams(pagination.page, pagination.page_size), {
       signal: controller.signal,
     })
-    if (!controller.signal.aborted) {
-      usageLogs.value = res.items
+    if (!controller.signal.aborted && abortController === controller) {
       pagination.total = res.total
+      if (silent) mergeUsageLogsIncrementally(res.items || [])
+      else usageLogs.value = res.items || []
     }
   } catch (error: any) {
-    if (error?.name !== 'AbortError' && error?.code !== 'ERR_CANCELED') {
+    if (error?.name !== 'AbortError' && error?.code !== 'ERR_CANCELED' && !silent) {
       appStore.showError(t('usage.failedToLoad'))
     }
   } finally {
-    if (abortController === controller) loading.value = false
+    if (abortController === controller && !silent) loading.value = false
   }
 }
 
-const loadStats = async () => {
+const loadStats = async (silent = false) => {
   const seq = ++statsReqSeq
-  usageStats.value = null
-  endpointStatsLoading.value = true
+  if (!silent) usageStats.value = null
+  if (!silent) endpointStatsLoading.value = true
   try {
     const stats = await usageAPI.getStats(normalizedFilters.value)
     if (seq !== statsReqSeq) return
@@ -485,17 +522,19 @@ const loadStats = async () => {
   } catch (error) {
     if (seq !== statsReqSeq) return
     console.error('Failed to load usage stats:', error)
-    inboundEndpointStats.value = []
-    upstreamEndpointStats.value = []
-    endpointPathStats.value = []
+    if (!silent) {
+      inboundEndpointStats.value = []
+      upstreamEndpointStats.value = []
+      endpointPathStats.value = []
+    }
   } finally {
-    if (seq === statsReqSeq) endpointStatsLoading.value = false
+    if (seq === statsReqSeq && !silent) endpointStatsLoading.value = false
   }
 }
 
-const loadModelStats = async () => {
+const loadModelStats = async (silent = false) => {
   const seq = ++modelStatsReqSeq
-  modelStatsLoading.value = true
+  if (!silent) modelStatsLoading.value = true
   try {
     const response = await usageAPI.getDashboardModels({
       ...normalizedFilters.value,
@@ -507,15 +546,15 @@ const loadModelStats = async () => {
   } catch (error) {
     if (seq !== modelStatsReqSeq) return
     console.error('Failed to load model stats:', error)
-    requestedModelStats.value = []
+    if (!silent) requestedModelStats.value = []
   } finally {
-    if (seq === modelStatsReqSeq) modelStatsLoading.value = false
+    if (seq === modelStatsReqSeq && !silent) modelStatsLoading.value = false
   }
 }
 
-const loadChartData = async () => {
+const loadChartData = async (silent = false) => {
   const seq = ++chartReqSeq
-  chartsLoading.value = true
+  if (!silent) chartsLoading.value = true
   try {
     const snapshot = await usageAPI.getDashboardSnapshotV2({
       ...normalizedFilters.value,
@@ -530,10 +569,12 @@ const loadChartData = async () => {
   } catch (error) {
     if (seq !== chartReqSeq) return
     console.error('Failed to load chart data:', error)
-    trendData.value = []
-    groupStats.value = []
+    if (!silent) {
+      trendData.value = []
+      groupStats.value = []
+    }
   } finally {
-    if (seq === chartReqSeq) chartsLoading.value = false
+    if (seq === chartReqSeq && !silent) chartsLoading.value = false
   }
 }
 
@@ -549,6 +590,7 @@ const refreshModelOptions = (models: ModelStat[]) => {
 
 const applyFilters = () => {
   pagination.page = 1
+  autoRefresh.resetCountdown()
   void loadLogs()
   void loadStats()
   void loadModelStats()
@@ -556,12 +598,14 @@ const applyFilters = () => {
   resetErrorRows()
 }
 
-const refreshData = () => {
-  void loadLogs()
-  void loadStats()
-  void loadModelStats()
-  void loadChartData()
-  if (activeTab.value === 'errors') void loadErrors()
+const refreshData = (options: RefreshOptions = {}) => {
+  const silent = options.silent === true
+  if (!silent) autoRefresh.resetCountdown()
+  void loadLogs({ silent })
+  void loadStats(silent)
+  void loadModelStats(silent)
+  void loadChartData(silent)
+  if (activeTab.value === 'errors') void loadErrors(silent)
 }
 
 const resetFilters = () => {
@@ -843,6 +887,18 @@ const handleColumnClickOutside = (event: MouseEvent) => {
   }
 }
 
+const autoRefresh = useAutoRefresh({
+  storageKey: 'user-usage-auto-refresh',
+  intervals: [10, 30, 60, 120] as const,
+  defaultInterval: 30,
+  defaultEnabled: false,
+  onRefresh: () => refreshData({ silent: true }),
+  shouldPause: () => (
+    document.hidden || loading.value || errorLoading.value ||
+    exporting.value || showColumnDropdown.value
+  ),
+})
+
 const loadApiKeys = async () => {
   const firstPage = await keysAPI.list(1, 100)
   const keys = [...firstPage.items]
@@ -879,9 +935,9 @@ const resetErrorRows = () => {
   }
 }
 
-const loadErrors = async () => {
+const loadErrors = async (silent = false) => {
   const seq = ++errorReqSeq
-  errorLoading.value = true
+  if (!silent) errorLoading.value = true
   try {
     const resp = await usageAPI.listMyErrorRequests({
       page: errorPage.value,
@@ -900,12 +956,14 @@ const loadErrors = async () => {
     errorTotal.value = resp.total
   } catch (error) {
     if (seq !== errorReqSeq) return
-    errorRows.value = []
-    errorTotal.value = 0
+    if (!silent) {
+      errorRows.value = []
+      errorTotal.value = 0
+    }
     console.error('[UsageView] loadErrors failed:', error)
-    appStore.showError(t('usage.errors.failedToLoad'))
+    if (!silent) appStore.showError(t('usage.errors.failedToLoad'))
   } finally {
-    if (seq === errorReqSeq) errorLoading.value = false
+    if (seq === errorReqSeq && !silent) errorLoading.value = false
   }
 }
 
@@ -938,6 +996,7 @@ onMounted(() => {
   document.addEventListener('click', handleColumnClickOutside)
   void loadFilterOptions()
   refreshData()
+  autoRefresh.setEnabled(autoRefresh.enabled.value)
 })
 
 onUnmounted(() => {
