@@ -139,8 +139,29 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 		conditions = append(conditions, fmt.Sprintf("created_at < $%d", len(args)+1))
 		args = append(args, *filters.EndTime)
 	}
+	if filters.SinceID > 0 {
+		conditions = append(conditions, fmt.Sprintf("id > $%d", len(args)+1))
+		args = append(args, filters.SinceID)
+	}
 
 	whereClause := buildWhere(conditions)
+	if filters.SinceID > 0 {
+		// 增量游标读取：只取比游标更新的记录，按 id 倒序（最新在前）。
+		// 不做分页、不做 COUNT(*)，无新记录时只是一次命中主键索引的范围扫描。
+		query := fmt.Sprintf(
+			"SELECT %s FROM usage_logs %s ORDER BY id DESC LIMIT $%d",
+			usageLogSelectColumns, whereClause, len(args)+1,
+		)
+		logs, err := r.queryUsageLogs(ctx, query, append(args, params.Limit())...)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := r.hydrateUsageLogAssociations(ctx, logs); err != nil {
+			return nil, nil, err
+		}
+		return logs, paginationResultFromTotal(0, params), nil
+	}
+
 	var (
 		logs []service.UsageLog
 		page *pagination.PaginationResult

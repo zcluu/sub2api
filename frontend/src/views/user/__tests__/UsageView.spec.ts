@@ -774,24 +774,27 @@ describe('user UsageView silent auto refresh', () => {
     vi.useRealTimers()
   })
 
-  it('hot-merges usage rows by id without clearing items or showing loading', async () => {
+  it('hot-merges incremental cursor rows without clearing items or showing loading', async () => {
     query.mockResolvedValueOnce({ items: [usageLog], total: 1, pages: 1 })
     const wrapper = mountWithAutoRefresh()
     await flushPromises()
 
     const firstRow = (wrapper.vm as any).usageLogs[0]
     expect(firstRow.id).toBe(1)
+    expect(query.mock.calls[0][0]).not.toHaveProperty('since_id')
 
     let resolveSecond!: (value: any) => void
     query.mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve }))
     ;(wrapper.vm as any).refreshData({ silent: true })
     await flushPromises()
 
+    expect(query.mock.calls[1][0]).toMatchObject({ since_id: 1 })
     expect((wrapper.vm as any).loading).toBe(false)
     expect((wrapper.vm as any).usageLogs).toHaveLength(1)
     expect((wrapper.vm as any).usageLogs[0]).toBe(firstRow)
 
-    resolveSecond({ items: [log(2), usageLog], total: 2, pages: 1 })
+    // 后端只回传比游标更新的行，不再回传整页
+    resolveSecond({ items: [log(2)], total: 0, pages: 1 })
     await flushPromises()
 
     const rows = (wrapper.vm as any).usageLogs
@@ -799,16 +802,34 @@ describe('user UsageView silent auto refresh', () => {
     expect(rows[1]).toBe(firstRow)
     expect((wrapper.vm as any).loading).toBe(false)
 
-    query.mockResolvedValueOnce({ items: [usageLog], total: 1, pages: 1 })
+    query.mockResolvedValueOnce({ items: [], total: 0, pages: 1 })
     ;(wrapper.vm as any).refreshData({ silent: true })
     await flushPromises()
-    expect((wrapper.vm as any).usageLogs.map((row: any) => row.id)).toEqual([1])
+    expect(query.mock.calls[2][0]).toMatchObject({ since_id: 2 })
+    expect((wrapper.vm as any).usageLogs.map((row: any) => row.id)).toEqual([2, 1])
 
     const beforeNoop = (wrapper.vm as any).usageLogs
-    query.mockResolvedValueOnce({ items: [usageLog], total: 1, pages: 1 })
+    query.mockResolvedValueOnce({ items: [], total: 0, pages: 1 })
     ;(wrapper.vm as any).refreshData({ silent: true })
     await flushPromises()
     expect((wrapper.vm as any).usageLogs).toBe(beforeNoop)
+    wrapper.unmount()
+  })
+
+  it('refreshes on a 2 second interval when that is the saved setting', async () => {
+    localStorage.setItem('user-usage-auto-refresh', JSON.stringify({ enabled: true, interval_seconds: 2 }))
+
+    const wrapper = mountWithAutoRefresh()
+    await flushPromises()
+    query.mockClear()
+
+    vi.advanceTimersByTime(1_000)
+    await flushPromises()
+    expect(query).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1_000)
+    await flushPromises()
+    expect(query).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

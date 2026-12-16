@@ -286,6 +286,10 @@ type UsageLogFilters struct {
 	UpstreamModelMismatch *bool
 	StartTime             *time.Time
 	EndTime               *time.Time
+	// SinceID, when positive, switches ListWithFilters to an incremental id-cursor
+	// read: only rows with id > SinceID are returned, ordered by id DESC, with no
+	// COUNT(*) and no pagination. Used by the usage pages' silent auto refresh.
+	SinceID int64
 	// ExactTotal requests exact COUNT(*) for pagination. Default false for fast large-table paging.
 	ExactTotal bool
 }

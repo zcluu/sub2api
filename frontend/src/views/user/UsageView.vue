@@ -393,6 +393,8 @@ const sortState = reactive({
   sort_by: 'created_at',
   sort_order: 'desc' as 'asc' | 'desc',
 })
+// 自动刷新游标：当前已加载记录中的最大 id。后端按 id > since_id 增量返回。
+const lastSeenUsageID = ref(0)
 
 const granularityOptions = computed<SelectOption[]>(() => [
   { value: 'day', label: t('admin.dashboard.day') },
@@ -485,19 +487,51 @@ const mergeUsageLogsIncrementally = (nextRows: UsageLog[]) => {
   if (changed) usageLogs.value = mergedRows
 }
 
+// 第一页 + 默认时间倒序时，id 越大越新，可以用 id 游标做增量拉取。
+const canUseIncrementalRefresh = () => (
+  lastSeenUsageID.value > 0 &&
+  pagination.page === 1 &&
+  sortState.sort_by === 'created_at' &&
+  sortState.sort_order === 'desc'
+)
+
+// 后端只返回比游标更新的行；前插新行并复用旧对象，避免骨架屏和重新测量。
+const mergeNewUsageLogs = (newRows: UsageLog[]) => {
+  if (!newRows.length) return
+  const currentRows = usageLogs.value
+  const knownIDs = new Set(currentRows.map((row) => row.id))
+  const freshRows = newRows.filter((row) => !knownIDs.has(row.id))
+  if (!freshRows.length) return
+  const merged = [...freshRows, ...currentRows]
+  usageLogs.value = merged.length > pagination.page_size
+    ? merged.slice(0, pagination.page_size)
+    : merged
+  pagination.total += freshRows.length
+}
+
 const loadLogs = async ({ silent = false }: RefreshOptions = {}) => {
   abortController?.abort()
   const controller = new AbortController()
   abortController = controller
   if (!silent) loading.value = true
+  const incremental = silent && canUseIncrementalRefresh()
   try {
-    const res = await usageAPI.query(buildUsageListParams(pagination.page, pagination.page_size), {
-      signal: controller.signal,
-    })
+    const params = buildUsageListParams(pagination.page, pagination.page_size)
+    if (incremental) params.since_id = lastSeenUsageID.value
+    const res = await usageAPI.query(params, { signal: controller.signal })
     if (!controller.signal.aborted && abortController === controller) {
-      pagination.total = res.total
-      if (silent) mergeUsageLogsIncrementally(res.items || [])
-      else usageLogs.value = res.items || []
+      const items = res.items || []
+      if (incremental) {
+        mergeNewUsageLogs(items)
+        if (items.length) {
+          lastSeenUsageID.value = Math.max(lastSeenUsageID.value, ...items.map((row) => row.id))
+        }
+      } else {
+        pagination.total = res.total
+        if (silent) mergeUsageLogsIncrementally(items)
+        else usageLogs.value = items
+        lastSeenUsageID.value = items.length ? Math.max(...items.map((row) => row.id)) : 0
+      }
     }
   } catch (error: any) {
     if (error?.name !== 'AbortError' && error?.code !== 'ERR_CANCELED' && !silent) {
@@ -889,8 +923,8 @@ const handleColumnClickOutside = (event: MouseEvent) => {
 
 const autoRefresh = useAutoRefresh({
   storageKey: 'user-usage-auto-refresh',
-  intervals: [10, 30, 60, 120] as const,
-  defaultInterval: 30,
+  intervals: [2, 10, 30, 60, 120] as const,
+  defaultInterval: 2,
   defaultEnabled: false,
   onRefresh: () => refreshData({ silent: true }),
   shouldPause: () => (

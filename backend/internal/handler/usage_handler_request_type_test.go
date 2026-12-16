@@ -366,3 +366,25 @@ func TestUserUsageSnapshotRejectsInvalidIncludeFlags(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, rec.Code, query)
 	}
 }
+
+func TestUserUsageListSinceID(t *testing.T) {
+	repo := &userUsageRepoCapture{}
+	router := newUserUsageRequestTypeTestRouter(repo)
+
+	for _, tc := range []struct {
+		query string
+		want  int64
+	}{
+		{query: "since_id=654&page=2", want: 654},
+		{query: "since_id=0", want: 0},
+		{query: "since_id=abc", want: 0},
+		{query: "", want: 0},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/usage?"+tc.query, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code, tc.query)
+		require.Equal(t, tc.want, repo.listFilters.SinceID, tc.query)
+	}
+}

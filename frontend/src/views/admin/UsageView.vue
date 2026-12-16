@@ -316,6 +316,8 @@ const sortState = reactive({
   sort_by: 'created_at',
   sort_order: 'desc' as 'asc' | 'desc'
 })
+// 自动刷新游标：当前已加载记录中的最大 id。后端按 id > since_id 增量返回。
+const lastSeenUsageID = ref(0)
 
 const getSingleQueryValue = (value: string | null | Array<string | null> | undefined): string | undefined => {
   if (Array.isArray(value)) return value.find((item): item is string => typeof item === 'string' && item.length > 0)
@@ -425,18 +427,51 @@ const mergeUsageLogsIncrementally = (nextRows: AdminUsageLog[]) => {
   if (changed) usageLogs.value = mergedRows
 }
 
+// 增量游标只在“第一页 + 默认时间倒序”时成立：此时 id 越大越新，
+// 后端返回的比游标更新的行可以直接前插，保持服务端顺序。
+const canUseIncrementalRefresh = () => (
+  lastSeenUsageID.value > 0 &&
+  pagination.page === 1 &&
+  sortState.sort_by === 'created_at' &&
+  sortState.sort_order === 'desc'
+)
+
+// 只接收 id > since_id 的新记录：已存在的行复用原对象，避免虚拟列表
+// 重新测量和骨架屏闪烁；只有真正有新数据时才替换数组。
+const mergeNewUsageLogs = (newRows: AdminUsageLog[]) => {
+  if (!newRows.length) return
+  const currentRows = usageLogs.value
+  const knownIDs = new Set(currentRows.map((row) => row.id))
+  const freshRows = newRows.filter((row) => !knownIDs.has(row.id))
+  if (!freshRows.length) return
+  const merged = [...freshRows, ...currentRows]
+  usageLogs.value = merged.length > pagination.page_size
+    ? merged.slice(0, pagination.page_size)
+    : merged
+  pagination.total += freshRows.length
+}
+
 const loadLogs = async ({ silent = false }: RefreshOptions = {}) => {
   abortController?.abort(); const c = new AbortController(); abortController = c
   if (!silent) loading.value = true
+  const incremental = silent && canUseIncrementalRefresh()
   try {
-    const res = await adminAPI.usage.list(
-      buildUsageListParams(pagination.page, pagination.page_size, false),
-      { signal: c.signal }
-    )
+    const params = buildUsageListParams(pagination.page, pagination.page_size, false)
+    if (incremental) params.since_id = lastSeenUsageID.value
+    const res = await adminAPI.usage.list(params, { signal: c.signal })
     if (c.signal.aborted || abortController !== c) return
-    pagination.total = res.total
-    if (silent) mergeUsageLogsIncrementally(res.items || [])
-    else usageLogs.value = res.items || []
+    const items = res.items || []
+    if (incremental) {
+      mergeNewUsageLogs(items)
+      if (items.length) {
+        lastSeenUsageID.value = Math.max(lastSeenUsageID.value, ...items.map((row) => row.id))
+      }
+    } else {
+      pagination.total = res.total
+      if (silent) mergeUsageLogsIncrementally(items)
+      else usageLogs.value = items
+      lastSeenUsageID.value = items.length ? Math.max(...items.map((row) => row.id)) : 0
+    }
   } catch (error: any) { if(error?.name !== 'AbortError') console.error('Failed to load usage logs:', error) } finally { if(abortController === c && !silent) loading.value = false }
 }
 const loadStats = async (force = false, silent = false) => {
@@ -919,8 +954,8 @@ const handleColumnClickOutside = (event: MouseEvent) => {
 
 const autoRefresh = useAutoRefresh({
   storageKey: 'usage-auto-refresh',
-  intervals: [10, 30, 60, 120] as const,
-  defaultInterval: 30,
+  intervals: [2, 10, 30, 60, 120] as const,
+  defaultInterval: 2,
   defaultEnabled: false,
   onRefresh: () => refreshData({ silent: true }),
   shouldPause: () => (

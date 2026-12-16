@@ -911,7 +911,7 @@ describe('admin UsageView silent auto refresh', () => {
 		vi.useRealTimers()
 	})
 
-	it('hot-merges usage rows by id without clearing items or showing loading', async () => {
+	it('hot-merges incremental cursor rows without clearing items or showing loading', async () => {
 		list.mockResolvedValueOnce({ items: [usageLog(1), usageLog(2)], total: 2, pages: 1 })
 		const wrapper = mountUsageView()
 		await flushPromises()
@@ -920,21 +920,20 @@ describe('admin UsageView silent auto refresh', () => {
 
 		const firstRow = (wrapper.vm as any).usageLogs[0]
 		expect(firstRow.id).toBe(1)
+		expect(list.mock.calls[0][0]).not.toHaveProperty('since_id')
 
 		let resolveSecond!: (value: any) => void
 		list.mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve }))
 		;(wrapper.vm as any).refreshData({ silent: true })
 		await flushPromises()
 
+		expect(list.mock.calls[1][0]).toMatchObject({ since_id: 2 })
 		expect((wrapper.vm as any).loading).toBe(false)
 		expect((wrapper.vm as any).usageLogs).toHaveLength(2)
 		expect((wrapper.vm as any).usageLogs[0]).toBe(firstRow)
 
-		resolveSecond({
-			items: [usageLog(3), usageLog(1), usageLog(2)],
-			total: 3,
-			pages: 1,
-		})
+		// 后端只回传比游标更新的行，不再回传整页
+		resolveSecond({ items: [usageLog(3)], total: 0, pages: 1 })
 		await flushPromises()
 
 		const rows = (wrapper.vm as any).usageLogs
@@ -942,16 +941,41 @@ describe('admin UsageView silent auto refresh', () => {
 		expect(rows[1]).toBe(firstRow)
 		expect((wrapper.vm as any).loading).toBe(false)
 
-		list.mockResolvedValueOnce({ items: [usageLog(2)], total: 1, pages: 1 })
+		list.mockResolvedValueOnce({ items: [], total: 0, pages: 1 })
 		;(wrapper.vm as any).refreshData({ silent: true })
 		await flushPromises()
-		expect((wrapper.vm as any).usageLogs.map((row: any) => row.id)).toEqual([2])
+		expect(list.mock.calls[2][0]).toMatchObject({ since_id: 3 })
+		expect((wrapper.vm as any).usageLogs.map((row: any) => row.id)).toEqual([3, 1, 2])
 
 		const beforeNoop = (wrapper.vm as any).usageLogs
-		list.mockResolvedValueOnce({ items: [usageLog(2)], total: 1, pages: 1 })
+		list.mockResolvedValueOnce({ items: [], total: 0, pages: 1 })
 		;(wrapper.vm as any).refreshData({ silent: true })
 		await flushPromises()
 		expect((wrapper.vm as any).usageLogs).toBe(beforeNoop)
+	})
+
+	it('refreshes on a 2 second interval when that is the saved setting', async () => {
+		vi.mocked(localStorage.getItem).mockImplementation((key: string) => (
+			key === 'usage-auto-refresh'
+				? JSON.stringify({ enabled: true, interval_seconds: 2 })
+				: null
+		))
+		list.mockResolvedValue({ items: [], total: 0, pages: 1 })
+
+		const wrapper = mountUsageView()
+		await flushPromises()
+		vi.advanceTimersByTime(120)
+		await flushPromises()
+		list.mockClear()
+
+		vi.advanceTimersByTime(1_000)
+		await flushPromises()
+		expect(list).not.toHaveBeenCalled()
+
+		vi.advanceTimersByTime(1_000)
+		await flushPromises()
+		expect(list).toHaveBeenCalledTimes(1)
+		wrapper.unmount()
 	})
 
 	it('honors saved settings and silently refreshes the whole page on the interval', async () => {

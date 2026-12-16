@@ -71,6 +71,16 @@ func (h *UsageHandler) List(c *gin.Context) {
 		exactTotal = parsed
 	}
 
+	// since_id enables the incremental cursor read used by silent auto refresh.
+	// Invalid values are ignored (treated as a normal full page) instead of
+	// failing the request, since this is an optional client optimization.
+	var sinceID int64
+	if raw := strings.TrimSpace(c.Query("since_id")); raw != "" {
+		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
+			sinceID = parsed
+		}
+	}
+
 	// Parse filters
 	var userID, apiKeyID, accountID, groupID int64
 	if userIDStr := c.Query("user_id"); userIDStr != "" {
@@ -204,6 +214,7 @@ func (h *UsageHandler) List(c *gin.Context) {
 		UpstreamModelMismatch: upstreamModelMismatch,
 		StartTime:             startTime,
 		EndTime:               endTime,
+		SinceID:               sinceID,
 		ExactTotal:            exactTotal,
 	}
 

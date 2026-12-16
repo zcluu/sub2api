@@ -1244,3 +1244,25 @@ func TestUsageLogRepositoryGetEndpointStatsAccountFilterKeepsActualCost(t *testi
 	require.Equal(t, 0.9, results[0].AccountCost)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
+
+func TestUsageLogRepositoryListWithFiltersSinceIDUsesCursorWithoutCount(t *testing.T) {
+	db, mock := newSQLMock(t)
+	repo := &usageLogRepository{sql: db}
+
+	// Even with ExactTotal set, the cursor path must not issue a COUNT(*) query.
+	filters := usagestats.UsageLogFilters{UserID: 7, SinceID: 12345, ExactTotal: true}
+
+	mock.ExpectQuery("SELECT .* FROM usage_logs WHERE user_id = \\$1 AND id > \\$2 ORDER BY id DESC LIMIT \\$3").
+		WithArgs(int64(7), int64(12345), 50).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	// Page/sort are ignored by the cursor path; only the limit is used.
+	logs, page, err := repo.ListWithFilters(context.Background(), pagination.PaginationParams{
+		Page: 3, PageSize: 50, SortBy: "model", SortOrder: pagination.SortOrderAsc,
+	}, filters)
+	require.NoError(t, err)
+	require.Empty(t, logs)
+	require.NotNil(t, page)
+	require.Equal(t, int64(0), page.Total)
+	require.NoError(t, mock.ExpectationsWereMet())
+}

@@ -217,3 +217,26 @@ func TestAdminUsageStatsInvalidStream(t *testing.T) {
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
+
+func TestAdminUsageListSinceID(t *testing.T) {
+	repo := &adminUsageRepoCapture{}
+	router := newAdminUsageRequestTypeTestRouter(repo)
+
+	for _, tc := range []struct {
+		query string
+		want  int64
+	}{
+		{query: "since_id=987&page=2", want: 987},
+		{query: "since_id=0", want: 0},
+		{query: "since_id=abc", want: 0},
+		{query: "since_id=-5", want: 0},
+		{query: "", want: 0},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/admin/usage?"+tc.query, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code, tc.query)
+		require.Equal(t, tc.want, repo.listFilters.SinceID, tc.query)
+	}
+}

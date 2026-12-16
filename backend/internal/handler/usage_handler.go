@@ -276,6 +276,14 @@ func (h *UsageHandler) List(c *gin.Context) {
 		return
 	}
 
+	// Optional incremental cursor for silent auto refresh. Ignore invalid values
+	// so an odd client query still falls back to a normal full page.
+	if raw := strings.TrimSpace(c.Query("since_id")); raw != "" {
+		if sinceID, err := strconv.ParseInt(raw, 10, 64); err == nil && sinceID > 0 {
+			parsed.Filters.SinceID = sinceID
+		}
+	}
+
 	params := pagination.PaginationParams{
 		Page:      page,
 		PageSize:  pageSize,

@@ -2328,6 +2328,8 @@ export interface UsageQueryParams {
   timezone?: string
   sort_by?: string
   sort_order?: 'asc' | 'desc'
+  // Incremental cursor for silent auto refresh: only rows with id > since_id are returned.
+  since_id?: number
 }
 
 // ==================== Account Usage Statistics ====================
