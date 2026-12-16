@@ -78,4 +78,25 @@ describe('UserTokenRanking', () => {
     expect(getUserBreakdown).toHaveBeenCalledTimes(2)
     expect(getUserBreakdown).toHaveBeenLastCalledWith(expect.objectContaining({ user_id: 9 }))
   })
+
+  it('keeps existing rows visible during a silent reload, including on failure', async () => {
+    const wrapper = mountRanking()
+    await flushPromises()
+    const initialRows = wrapper.findAll('tbody tr')
+    expect(initialRows).toHaveLength(2)
+
+    let rejectReload!: (reason?: unknown) => void
+    getUserBreakdown.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectReload = reject }))
+    ;(wrapper.vm as any).reload(true)
+    await flushPromises()
+
+    expect((wrapper.vm as any).loading).toBe(false)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+
+    rejectReload(new Error('temporary failure'))
+    await flushPromises()
+
+    expect((wrapper.vm as any).loading).toBe(false)
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+  })
 })

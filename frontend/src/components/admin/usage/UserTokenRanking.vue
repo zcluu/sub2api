@@ -9,7 +9,7 @@
           {{ t('admin.usage.tokenRanking.userCount', { count: items.length }) }}
         </span>
         <div class="w-28">
-          <Select v-model="limit" :options="limitOptions" @change="load" />
+          <Select v-model="limit" :options="limitOptions" @change="() => load()" />
         </div>
       </div>
     </div>
@@ -138,9 +138,9 @@ const setSort = (key: SortKey) => {
   load()
 }
 
-const load = async () => {
+const load = async (silent = false) => {
   const seq = ++reqSeq
-  loading.value = true
+  if (!silent) loading.value = true
   try {
     const params: UserBreakdownParams = {
       ...props.filters,
@@ -155,9 +155,9 @@ const load = async () => {
     items.value = res.users || []
   } catch {
     if (seq !== reqSeq) return
-    items.value = []
+    if (!silent) items.value = []
   } finally {
-    if (seq === reqSeq) loading.value = false
+    if (seq === reqSeq && !silent) loading.value = false
   }
 }
 

@@ -868,3 +868,146 @@ describe('admin UsageView Excel export', () => {
 		])
 	})
 })
+
+describe('admin UsageView silent auto refresh', () => {
+	const usageLog = (id: number, createdAt = '2026-01-01T00:00:00Z'): any => ({
+		id,
+		created_at: createdAt,
+		model: 'gpt-test',
+		request_id: `request-${id}`,
+	})
+
+	const mountUsageView = () => mount(UsageView, {
+		global: { stubs: {
+			AppLayout: AppLayoutStub, UsageStatsCards: true, UsageFilters: UsageFiltersStub,
+			UsageTable: true, UsageExportProgress: true, UsageCleanupDialog: true,
+			UserBalanceHistoryModal: true, AuditLogModal: true, Pagination: true, Select: true,
+			DateRangePicker: true, Icon: true, TokenUsageTrend: true,
+			ModelDistributionChart: true, GroupDistributionChart: true,
+			EndpointDistributionChart: true, UserTokenRanking: true,
+			AutoRefreshButton: true,
+		} },
+	})
+
+	beforeEach(() => {
+		vi.useFakeTimers()
+		Object.keys(routeQuery).forEach((key) => delete routeQuery[key])
+		vi.mocked(localStorage.getItem).mockImplementation(() => null)
+		vi.mocked(localStorage.setItem).mockClear()
+		list.mockReset().mockResolvedValue({ items: [], total: 0, pages: 0 })
+		getStats.mockReset().mockResolvedValue({
+			total_requests: 0, total_input_tokens: 0, total_output_tokens: 0,
+			total_cache_tokens: 0, total_tokens: 0, total_cost: 0,
+			total_actual_cost: 0, average_duration_ms: 0,
+		})
+		getSnapshotV2.mockReset().mockResolvedValue({ trend: [], models: [], groups: [] })
+		getModelStats.mockReset().mockResolvedValue({ models: [] })
+		listErrorLogs.mockReset().mockResolvedValue({ items: [], total: 0 })
+		getById.mockReset()
+	})
+
+	afterEach(() => {
+		Object.keys(routeQuery).forEach((key) => delete routeQuery[key])
+		vi.useRealTimers()
+	})
+
+	it('hot-merges usage rows by id without clearing items or showing loading', async () => {
+		list.mockResolvedValueOnce({ items: [usageLog(1), usageLog(2)], total: 2, pages: 1 })
+		const wrapper = mountUsageView()
+		await flushPromises()
+		vi.advanceTimersByTime(120)
+		await flushPromises()
+
+		const firstRow = (wrapper.vm as any).usageLogs[0]
+		expect(firstRow.id).toBe(1)
+
+		let resolveSecond!: (value: any) => void
+		list.mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve }))
+		;(wrapper.vm as any).refreshData({ silent: true })
+		await flushPromises()
+
+		expect((wrapper.vm as any).loading).toBe(false)
+		expect((wrapper.vm as any).usageLogs).toHaveLength(2)
+		expect((wrapper.vm as any).usageLogs[0]).toBe(firstRow)
+
+		resolveSecond({
+			items: [usageLog(3), usageLog(1), usageLog(2)],
+			total: 3,
+			pages: 1,
+		})
+		await flushPromises()
+
+		const rows = (wrapper.vm as any).usageLogs
+		expect(rows.map((row: any) => row.id)).toEqual([3, 1, 2])
+		expect(rows[1]).toBe(firstRow)
+		expect((wrapper.vm as any).loading).toBe(false)
+
+		list.mockResolvedValueOnce({ items: [usageLog(2)], total: 1, pages: 1 })
+		;(wrapper.vm as any).refreshData({ silent: true })
+		await flushPromises()
+		expect((wrapper.vm as any).usageLogs.map((row: any) => row.id)).toEqual([2])
+
+		const beforeNoop = (wrapper.vm as any).usageLogs
+		list.mockResolvedValueOnce({ items: [usageLog(2)], total: 1, pages: 1 })
+		;(wrapper.vm as any).refreshData({ silent: true })
+		await flushPromises()
+		expect((wrapper.vm as any).usageLogs).toBe(beforeNoop)
+	})
+
+	it('honors saved settings and silently refreshes the whole page on the interval', async () => {
+		vi.mocked(localStorage.getItem).mockImplementation((key: string) => (
+			key === 'usage-auto-refresh'
+				? JSON.stringify({ enabled: true, interval_seconds: 10 })
+				: null
+		))
+		list.mockResolvedValue({ items: [usageLog(1)], total: 1, pages: 1 })
+
+		const wrapper = mountUsageView()
+		await flushPromises()
+		vi.advanceTimersByTime(120)
+		await flushPromises()
+
+		list.mockClear()
+		getStats.mockClear()
+		getModelStats.mockClear()
+		getSnapshotV2.mockClear()
+
+		vi.advanceTimersByTime(10_000)
+		await flushPromises()
+
+		expect(list).toHaveBeenCalledTimes(1)
+		expect(getStats).toHaveBeenCalledTimes(1)
+		expect(getModelStats).toHaveBeenCalledTimes(1)
+		expect(getSnapshotV2).toHaveBeenCalledTimes(1)
+		expect((wrapper.vm as any).loading).toBe(false)
+	})
+
+	it('pauses auto refresh while a manual refresh is in flight', async () => {
+		vi.mocked(localStorage.getItem).mockImplementation((key: string) => (
+			key === 'usage-auto-refresh'
+				? JSON.stringify({ enabled: true, interval_seconds: 10 })
+				: null
+		))
+		list.mockResolvedValue({ items: [usageLog(1)], total: 1, pages: 1 })
+
+		const wrapper = mountUsageView()
+		await flushPromises()
+		vi.advanceTimersByTime(120)
+		await flushPromises()
+
+		list.mockClear()
+		let resolveManual!: (value: any) => void
+		list.mockReturnValueOnce(new Promise((resolve) => { resolveManual = resolve }))
+		;(wrapper.vm as any).refreshData()
+		await wrapper.vm.$nextTick()
+		expect((wrapper.vm as any).loading).toBe(true)
+
+		vi.advanceTimersByTime(10_000)
+		await flushPromises()
+		expect(list).toHaveBeenCalledTimes(1)
+
+		resolveManual({ items: [usageLog(1)], total: 1, pages: 1 })
+		await flushPromises()
+		expect((wrapper.vm as any).loading).toBe(false)
+	})
+})
