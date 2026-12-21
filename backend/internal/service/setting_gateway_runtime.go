@@ -1043,6 +1043,9 @@ func (s *SettingService) GetClaudeOAuthSystemPromptInjectionSettings(ctx context
 // GetGlobalSystemPromptSettings returns the globally appended system prompt.
 // Empty prompt disables injection even when the switch is on.
 func (s *SettingService) GetGlobalSystemPromptSettings(ctx context.Context) (enabled bool, prompt string) {
+	if s == nil || s.settingRepo == nil {
+		return false, ""
+	}
 	result := s.getGatewayForwardingSettingsCached(ctx)
 	return result.globalSystemPromptInjection, strings.TrimSpace(result.globalSystemPrompt)
 }
