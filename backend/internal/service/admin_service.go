@@ -731,6 +731,8 @@ type adminServiceImpl struct {
 	// 生产 wire 注入；直接构造 struct 的单测可为 nil（门禁对 nil 跳过）。
 	billingService        *BillingService
 	userPlatformQuotaRepo UserPlatformQuotaRepository
+	// xcpcai 上游倍率解析（保存账号时立即写入倍率；生产 wire 注入）。
+	xcpcaiProbe *UpstreamBillingProbeService
 	// 分组平台变更后用来失效渠道缓存；可为 nil（缓存会在 TTL 到期后自然重建）
 	channelCacheInvalidator ChannelCacheInvalidator
 }

@@ -22,6 +22,7 @@ func setupUpstreamBillingProbeRouter() *gin.Engine {
 	router.POST("/admin/accounts/upstream-billing-probe/batch", handler.ProbeUpstreamBillingBatch)
 	router.POST("/admin/accounts/upstream-billing-probe/group-preview", handler.PreviewUpstreamGroup)
 	router.POST("/admin/accounts/newapi/group-list", handler.ListNewAPIGroups)
+	router.POST("/admin/accounts/xcpcai/model-ratios", handler.ListXcpcaiModelRatios)
 	router.PUT("/admin/accounts/:id/upstream-billing-probe", handler.SetUpstreamBillingProbeEnabled)
 	return router
 }
@@ -36,6 +37,23 @@ func TestAccountHandlerListNewAPIGroupsRejectsIncompleteRequests(t *testing.T) {
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/admin/accounts/newapi/group-list", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(w, req)
+		require.Equal(t, http.StatusBadRequest, w.Code, body)
+	}
+}
+
+func TestAccountHandlerListXcpcaiModelRatiosRejectsIncompleteRequests(t *testing.T) {
+	router := setupUpstreamBillingProbeRouter()
+	for _, body := range []string{
+		`{"platform":"openai","base_url":"https://xcpcai.com/v1"}`,
+		`{"platform":"openai","base_url":"https://newapi.example.com/v1","portal_token":"pat"}`,
+		`{"base_url":"https://xcpcai.com/v1","portal_token":"pat"}`,
+		`{"account_id":7,"portal_token":"pat"}`,
+		`{"account_id":7,"proxy_id":8}`,
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/admin/accounts/xcpcai/model-ratios", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(w, req)
 		require.Equal(t, http.StatusBadRequest, w.Code, body)

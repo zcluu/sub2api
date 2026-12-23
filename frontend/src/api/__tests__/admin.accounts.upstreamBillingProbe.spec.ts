@@ -12,6 +12,7 @@ vi.mock('@/api/client', () => ({
 
 import {
   fetchNewAPIGroups,
+  fetchXcpcaiModelRatios,
   getUpstreamBillingProbeSettings,
   previewUpstreamGroup,
   probeUpstreamBilling,
@@ -65,7 +66,7 @@ describe('admin account upstream billing probe API', () => {
   it('fetches NewAPI groups from the dedicated endpoint', async () => {
     const source = {
       platform: 'openai',
-      base_url: 'https://xcpcai.com/v1',
+      base_url: 'https://newapi.example.com/v1',
       access_token: 'tok',
       user_id: '34',
       proxy_id: null
@@ -75,5 +76,29 @@ describe('admin account upstream billing probe API', () => {
 
     await expect(fetchNewAPIGroups(source)).resolves.toEqual(groups)
     expect(post).toHaveBeenCalledWith('/admin/accounts/newapi/group-list', source, { signal: undefined })
+  })
+
+  it('fetches xcpcai computed model ratios from the dedicated endpoint', async () => {
+    const source = {
+      platform: 'openai',
+      base_url: 'https://xcpcai.com/v1',
+      portal_token: 'pat-test-token',
+      proxy_id: null
+    }
+    const models = [
+      {
+        model_id: 'gpt-6.3-astra',
+        display_name: 'gpt-6.3-astra',
+        input_price: 0.4,
+        output_price: 2,
+        cached_price: 0.02,
+        ratio: 0.05
+      }
+    ]
+    post.mockResolvedValueOnce({ data: { models } })
+    const controller = new AbortController()
+
+    await expect(fetchXcpcaiModelRatios(source, controller.signal)).resolves.toEqual(models)
+    expect(post).toHaveBeenCalledWith('/admin/accounts/xcpcai/model-ratios', source, { signal: controller.signal })
   })
 })

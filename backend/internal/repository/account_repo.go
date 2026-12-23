@@ -3067,6 +3067,22 @@ func (r *accountRepository) updateUpstreamBillingProbeSnapshotInTx(
 	if err != nil {
 		return err
 	}
+	var expectedXcpcaiEnabled any
+	if account.Extra != nil {
+		expectedXcpcaiEnabled = account.Extra[service.XcpcaiUpstreamEnabledExtraKey]
+	}
+	expectedXcpcaiEnabledJSON, err := json.Marshal(expectedXcpcaiEnabled)
+	if err != nil {
+		return err
+	}
+	var expectedXcpcaiRateModel any
+	if account.Extra != nil {
+		expectedXcpcaiRateModel = account.Extra[service.XcpcaiRateModelExtraKey]
+	}
+	expectedXcpcaiRateModelJSON, err := json.Marshal(expectedXcpcaiRateModel)
+	if err != nil {
+		return err
+	}
 	client := clientFromContext(ctx, r.client)
 	proxyMatches, err := lockAndMatchProbeProxyIdentity(ctx, client, account)
 	if err != nil {
@@ -3105,8 +3121,10 @@ func (r *accountRepository) updateUpstreamBillingProbeSnapshotInTx(
 			AND COALESCE(extra -> 'upstream_billing_rate_sync_enabled', 'null'::jsonb) = $9::jsonb
 			AND COALESCE(extra -> 'newapi_upstream_enabled', 'null'::jsonb) = $13::jsonb
 			AND COALESCE(extra -> 'newapi_group', 'null'::jsonb) = $14::jsonb
+			AND COALESCE(extra -> 'xcpcai_upstream_enabled', 'null'::jsonb) = $15::jsonb
+			AND COALESCE(extra -> 'xcpcai_rate_model', 'null'::jsonb) = $16::jsonb
 			AND deleted_at IS NULL
-	`, string(payload), account.ID, account.Platform, account.Type, string(credentials), proxyID, string(expectedSnapshotJSON), string(expectedEnabledJSON), string(expectedRateSyncEnabledJSON), rateMultiplier, group.Name, group.Description, string(expectedNewAPIEnabledJSON), string(expectedNewAPIGroupJSON))
+	`, string(payload), account.ID, account.Platform, account.Type, string(credentials), proxyID, string(expectedSnapshotJSON), string(expectedEnabledJSON), string(expectedRateSyncEnabledJSON), rateMultiplier, group.Name, group.Description, string(expectedNewAPIEnabledJSON), string(expectedNewAPIGroupJSON), string(expectedXcpcaiEnabledJSON), string(expectedXcpcaiRateModelJSON))
 	if err != nil {
 		return err
 	}

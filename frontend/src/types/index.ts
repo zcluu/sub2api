@@ -1304,6 +1304,8 @@ export interface Account {
     upstream_billing_probe?: UpstreamBillingProbeSnapshot
     newapi_upstream_enabled?: boolean
     newapi_group?: string
+    xcpcai_upstream_enabled?: boolean
+    xcpcai_rate_model?: string
     codex_reset_credit_snapshot?: {
       available_count?: number
       credits?: { expires_at?: string }[]

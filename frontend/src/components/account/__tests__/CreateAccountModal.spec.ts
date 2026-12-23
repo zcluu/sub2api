@@ -12,6 +12,7 @@ const {
   probeUpstreamBillingMock,
   previewUpstreamGroup,
   fetchNewAPIGroupsMock,
+  fetchXcpcaiModelRatiosMock,
   syncUpstreamModelsMock,
   showWarningMock,
   importCodexSessionMock,
@@ -22,6 +23,7 @@ const {
   probeUpstreamBillingMock: vi.fn(),
   previewUpstreamGroup: vi.fn(),
   fetchNewAPIGroupsMock: vi.fn(),
+  fetchXcpcaiModelRatiosMock: vi.fn(),
   syncUpstreamModelsMock: vi.fn(),
   showWarningMock: vi.fn(),
   importCodexSessionMock: vi.fn(),
@@ -52,6 +54,7 @@ vi.mock('@/api/admin', () => ({
       probeUpstreamBilling: probeUpstreamBillingMock,
       previewUpstreamGroup,
       fetchNewAPIGroups: fetchNewAPIGroupsMock,
+      fetchXcpcaiModelRatios: fetchXcpcaiModelRatiosMock,
       syncUpstreamModels: syncUpstreamModelsMock,
       checkMixedChannelRisk: vi.fn().mockResolvedValue({ has_risk: false }),
       importCodexSession: importCodexSessionMock,
@@ -307,6 +310,70 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     expect(payload.extra).toMatchObject({
       newapi_upstream_enabled: true,
       newapi_group: 'ChatGPT'
+    })
+    wrapper.unmount()
+  })
+
+  it('creates an xcpcai account with portal token and computed rate model', async () => {
+    fetchXcpcaiModelRatiosMock.mockReset().mockResolvedValue([
+      {
+        model_id: 'gpt-6-astra',
+        display_name: 'gpt-6-astra',
+        input_price: 1,
+        output_price: 5,
+        cached_price: 0.1,
+        ratio: 0.1
+      },
+      {
+        model_id: 'gpt-6.3-astra',
+        display_name: 'gpt-6.3-astra',
+        input_price: 0.4,
+        output_price: 2,
+        cached_price: 0.02,
+        ratio: 0.05
+      }
+    ])
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('xcpcai')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('sk-key')
+    const baseUrlInput = wrapper
+      .findAll('form#create-account-form input[type="text"]')
+      .find((input) => (input.element as HTMLInputElement).value === 'https://api.openai.com')
+    expect(baseUrlInput).toBeDefined()
+    await baseUrlInput!.setValue('https://xcpcai.com/v1')
+
+    expect(wrapper.find('[data-testid="newapi-upstream-enabled"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="xcpcai-portal-token"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="xcpcai-portal-token"]').setValue('pat-test-token')
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await flushPromises()
+
+    expect(fetchXcpcaiModelRatiosMock).toHaveBeenCalledWith(
+      {
+        platform: 'openai',
+        base_url: 'https://xcpcai.com/v1',
+        portal_token: 'pat-test-token',
+        proxy_id: null
+      },
+      expect.anything()
+    )
+    const select = wrapper.get<HTMLSelectElement>('[data-testid="xcpcai-rate-model"]')
+    expect(select.element.value).toBe('gpt-6.3-astra')
+
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    const payload = createAccountMock.mock.calls[0]?.[0]
+    expect(payload.credentials).toMatchObject({
+      base_url: 'https://xcpcai.com/v1',
+      xcpcai_portal_token: 'pat-test-token'
+    })
+    expect(payload.credentials).not.toHaveProperty('newapi_access_token')
+    expect(payload.extra).toMatchObject({
+      xcpcai_upstream_enabled: true,
+      xcpcai_rate_model: 'gpt-6.3-astra'
     })
     wrapper.unmount()
   })

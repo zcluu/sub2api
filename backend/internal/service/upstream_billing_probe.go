@@ -246,6 +246,7 @@ type UpstreamBillingProbeService struct {
 	accountRepo        AccountRepository
 	accountTestService *AccountTestService
 	settingService     *SettingService
+	pricingService     *PricingService
 
 	parentCtx    context.Context
 	parentCancel context.CancelFunc
@@ -288,6 +289,13 @@ func NewUpstreamBillingProbeService(
 	}
 }
 
+func (s *UpstreamBillingProbeService) SetPricingService(pricingService *PricingService) {
+	if s == nil {
+		return
+	}
+	s.pricingService = pricingService
+}
+
 func (s *UpstreamBillingProbeService) SetLeaderLock(lockCache LeaderLockCache, db *sql.DB) {
 	if s == nil {
 		return
@@ -301,10 +309,12 @@ func ProvideUpstreamBillingProbeService(
 	accountRepo AccountRepository,
 	accountTestService *AccountTestService,
 	settingService *SettingService,
+	pricingService *PricingService,
 	lockCache LeaderLockCache,
 	db *sql.DB,
 ) *UpstreamBillingProbeService {
 	svc := NewUpstreamBillingProbeService(accountRepo, accountTestService, settingService)
+	svc.SetPricingService(pricingService)
 	svc.SetLeaderLock(lockCache, db)
 	svc.Start()
 	return svc
@@ -729,6 +739,19 @@ func (s *UpstreamBillingProbeService) PreviewGroup(ctx context.Context, account 
 	if !isUpstreamBillingProbeAccount(account) && !legacyRelay {
 		return nil, ErrUpstreamBillingProbeAccountInvalid
 	}
+	if isXcpcaiUpstreamAccount(account) {
+		models, err := s.ListXcpcaiModelRatios(ctx, account)
+		if err != nil {
+			return nil, infraerrors.New(http.StatusBadGateway, "UPSTREAM_GROUP_PREVIEW_FAILED", "Could not read group information from the upstream")
+		}
+		selected := strings.TrimSpace(account.GetExtraString(XcpcaiRateModelExtraKey))
+		for _, item := range models {
+			if item.ModelID == selected {
+				return &BillingGroupInfo{Name: item.ModelID, Description: item.DisplayName}, nil
+			}
+		}
+		return &BillingGroupInfo{}, nil
+	}
 	if isNewAPIUpstreamAccount(account) {
 		groups, err := s.ListNewAPIGroups(ctx, account)
 		if err != nil {
@@ -801,7 +824,9 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	includeGroup := groupSync && upstreamBillingProbeEnabled(account)
 	var reply upstreamBillingReply
 	var err error
-	if isNewAPIUpstreamAccount(account) {
+	if isXcpcaiUpstreamAccount(account) {
+		reply, err = s.fetchXcpcaiBilling(ctx, account, now)
+	} else if isNewAPIUpstreamAccount(account) {
 		reply, err = s.fetchNewAPIBilling(ctx, account, now)
 	} else {
 		reply, err = s.fetchBilling(ctx, account, includeGroup, now)

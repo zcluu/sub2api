@@ -215,6 +215,70 @@ func (h *AccountHandler) ListNewAPIGroups(c *gin.Context) {
 	response.Success(c, gin.H{"groups": groups})
 }
 
+// ListXcpcaiModelRatios reads xcpcai portal model prices and computes their
+// multipliers against sub2api's built-in pricing for a saved account or draft.
+func (h *AccountHandler) ListXcpcaiModelRatios(c *gin.Context) {
+	if h.upstreamBillingProbe == nil {
+		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)
+		return
+	}
+	var req struct {
+		AccountID   int64  `json:"account_id" binding:"min=0"`
+		Platform    string `json:"platform"`
+		BaseURL     string `json:"base_url"`
+		PortalToken string `json:"portal_token"`
+		ProxyID     *int64 `json:"proxy_id" binding:"omitempty,gt=0"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid xcpcai model ratio request")
+		return
+	}
+	ctx := c.Request.Context()
+	var account *service.Account
+	if req.AccountID > 0 {
+		if req.Platform != "" || req.BaseURL != "" || req.PortalToken != "" || req.ProxyID != nil {
+			response.BadRequest(c, "Use either a saved account or draft credentials")
+			return
+		}
+		var err error
+		account, err = h.adminService.GetAccount(ctx, req.AccountID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	} else {
+		if !service.IsUpstreamBillingProbeIdentity(req.Platform, service.AccountTypeAPIKey) ||
+			!service.IsXcpcaiBaseURL(req.BaseURL) ||
+			strings.TrimSpace(req.PortalToken) == "" {
+			response.BadRequest(c, "A supported platform, xcpcai base URL and portal token are required")
+			return
+		}
+		account = &service.Account{
+			Platform: req.Platform,
+			Type:     service.AccountTypeAPIKey,
+			ProxyID:  req.ProxyID,
+			Credentials: map[string]any{
+				"base_url":                             strings.TrimSpace(req.BaseURL),
+				service.XcpcaiPortalTokenCredentialKey: strings.TrimSpace(req.PortalToken),
+			},
+		}
+		if req.ProxyID != nil {
+			proxy, err := h.adminService.GetProxy(ctx, *req.ProxyID)
+			if err != nil {
+				response.ErrorFrom(c, err)
+				return
+			}
+			account.Proxy = proxy
+		}
+	}
+	models, err := h.upstreamBillingProbe.ListXcpcaiModelRatios(ctx, account)
+	if err != nil {
+		response.ErrorFrom(c, service.ErrXcpcaiModelRatiosFailed)
+		return
+	}
+	response.Success(c, gin.H{"models": models})
+}
+
 func (h *AccountHandler) ProbeUpstreamBillingBatch(c *gin.Context) {
 	if h.upstreamBillingProbe == nil {
 		response.ErrorFrom(c, service.ErrUpstreamBillingProbeUnavailable)

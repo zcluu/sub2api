@@ -46,7 +46,7 @@ func newAPIUpstreamTestAccount() *Account {
 		Type:     AccountTypeAPIKey,
 		Status:   StatusActive,
 		Credentials: map[string]any{
-			"base_url":                     "https://xcpcai.com/v1",
+			"base_url":                     "https://newapi.example.com/v1",
 			NewAPIAccessTokenCredentialKey: "dashboard-token",
 			NewAPIUserIDCredentialKey:      "34",
 		},
@@ -58,9 +58,9 @@ func newAPIUpstreamTestAccount() *Account {
 }
 
 func TestNewAPIGroupsURLStripsV1Suffix(t *testing.T) {
-	require.Equal(t, "https://xcpcai.com/api/user/self/groups", newAPIGroupsURL("https://xcpcai.com/v1"))
-	require.Equal(t, "https://xcpcai.com/api/user/self/groups", newAPIGroupsURL("https://xcpcai.com/v1/"))
-	require.Equal(t, "https://xcpcai.com/api/user/self/groups", newAPIGroupsURL("https://xcpcai.com"))
+	require.Equal(t, "https://newapi.example.com/api/user/self/groups", newAPIGroupsURL("https://newapi.example.com/v1"))
+	require.Equal(t, "https://newapi.example.com/api/user/self/groups", newAPIGroupsURL("https://newapi.example.com/v1/"))
+	require.Equal(t, "https://newapi.example.com/api/user/self/groups", newAPIGroupsURL("https://newapi.example.com"))
 }
 
 func TestListNewAPIGroupsUsesNewAPIHeadersAndSkipsInvalidRatios(t *testing.T) {
@@ -85,7 +85,7 @@ func TestListNewAPIGroupsUsesNewAPIHeadersAndSkipsInvalidRatios(t *testing.T) {
 	require.Len(t, stub.requests, 1)
 	req := stub.requests[0]
 	require.Equal(t, http.MethodGet, req.Method)
-	require.Equal(t, "https://xcpcai.com/api/user/self/groups", req.URL.String())
+	require.Equal(t, "https://newapi.example.com/api/user/self/groups", req.URL.String())
 	require.Equal(t, "dashboard-token", req.Header.Get("Authorization"))
 	require.Equal(t, "34", req.Header.Get("New-Api-User"))
 }
@@ -110,7 +110,7 @@ func TestNewAPIUpstreamProbeSynthesizesBillingAndSyncsRate(t *testing.T) {
 	require.InDelta(t, 0.08, *stored.RateMultiplier, 1e-9)
 
 	require.Len(t, stub.requests, 1)
-	require.Equal(t, "https://xcpcai.com/api/user/self/groups", stub.requests[0].URL.String())
+	require.Equal(t, "https://newapi.example.com/api/user/self/groups", stub.requests[0].URL.String())
 }
 
 func TestNewAPIUpstreamProbeRejectsOutOfRangeRatio(t *testing.T) {
@@ -148,7 +148,7 @@ func TestCreateAccountNewAPIRequiresCompleteConfig(t *testing.T) {
 	svc := &adminServiceImpl{accountRepo: repo}
 
 	credentials := map[string]any{
-		"base_url":                     "https://xcpcai.com/v1",
+		"base_url":                     "https://newapi.example.com/v1",
 		"api_key":                      "sk-test",
 		NewAPIAccessTokenCredentialKey: "tok",
 		NewAPIUserIDCredentialKey:      "34",

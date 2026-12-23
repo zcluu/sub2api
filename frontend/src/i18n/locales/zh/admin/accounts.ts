@@ -257,6 +257,20 @@ export default {
           fetchFailed: '拉取分组失败，请检查地址、Access Token 和用户 ID',
           incomplete: '请完整填写 Access Token、用户 ID 并选择分组',
           rateSyncNeedsConfig: '需先完整配置 NewAPI 上游并选择分组，才能开启倍率同步'
+        },
+        xcpcaiUpstream: {
+          enableHint: '已识别为 xcpcai 上游，请填写门户 Access Token 并选择倍率基准模型。倍率由上游模型价格与内置价格自动计算，保存后写入账号倍率并自动同步。',
+          portalToken: '门户 Access Token',
+          portalTokenPlaceholder: 'pat_ 开头的门户 Access Token',
+          portalTokenKeepHint: '留空表示保留当前已保存的门户 Access Token',
+          rateModel: '倍率基准模型',
+          rateModelPlaceholder: '请选择倍率基准模型',
+          rateModelHint: '填好门户 Access Token 后会自动拉取模型价格并计算倍率。',
+          loading: '正在计算模型倍率…',
+          noModels: '未获取到可计算倍率的模型',
+          fetchFailed: '拉取模型价格失败，请检查地址与门户 Access Token',
+          incomplete: '请填写门户 Access Token 并选择倍率基准模型',
+          rateSyncAutoHint: 'xcpcai 上游倍率由系统自动计算并同步'
         }
       },
       allPrivacyModes: '全部Privacy状态',

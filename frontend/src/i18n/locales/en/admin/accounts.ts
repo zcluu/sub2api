@@ -413,6 +413,20 @@ export default {
           fetchFailed: 'Failed to load groups. Check the URL, Access Token and user ID.',
           incomplete: 'Enter the Access Token, user ID and select a group',
           rateSyncNeedsConfig: 'Complete the NewAPI upstream configuration and pick a group before enabling rate sync'
+        },
+        xcpcaiUpstream: {
+          enableHint: 'Detected xcpcai upstream. Provide the portal Access Token and pick a rate basis model. The multiplier is computed from upstream model prices vs built-in pricing, written to the account on save and kept in sync automatically.',
+          portalToken: 'Portal Access Token',
+          portalTokenPlaceholder: 'Portal Access Token (pat_...)',
+          portalTokenKeepHint: 'Leave blank to keep the saved portal Access Token',
+          rateModel: 'Rate basis model',
+          rateModelPlaceholder: 'Select a rate basis model',
+          rateModelHint: 'Enter the portal Access Token to load model prices and compute multipliers automatically.',
+          loading: 'Computing model multipliers…',
+          noModels: 'No models with a computable multiplier found',
+          fetchFailed: 'Failed to load model prices. Check the URL and portal Access Token.',
+          incomplete: 'Enter the portal Access Token and select a rate basis model',
+          rateSyncAutoHint: 'xcpcai multipliers are computed and synced automatically'
         }
       },
       allPrivacyModes: 'All Privacy States',

@@ -490,6 +490,27 @@ func normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(platform, accountType
 
 // Grok media eligibility helpers live in account_grok_media_eligibility.go.
 
+// AttachXcpcaiProbe injects the probe service so account create/update can
+// resolve the xcpcai rate multiplier on save.
+func AttachXcpcaiProbe(adminService AdminService, probe *UpstreamBillingProbeService) {
+	if impl, ok := adminService.(*adminServiceImpl); ok {
+		impl.xcpcaiProbe = probe
+	}
+}
+
+// applyXcpcaiRateOnSave resolves and writes the computed xcpcai multiplier.
+func (s *adminServiceImpl) applyXcpcaiRateOnSave(ctx context.Context, account *Account) error {
+	if s.xcpcaiProbe == nil {
+		return nil
+	}
+	ratio, err := s.xcpcaiProbe.ResolveXcpcaiRateMultiplier(ctx, account)
+	if err != nil {
+		return infraerrors.New(http.StatusBadGateway, "XCPCAI_RATE_RESOLUTION_FAILED", "Could not compute rate multiplier from the xcpcai upstream")
+	}
+	account.RateMultiplier = &ratio
+	return nil
+}
+
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
 	if input.Platform == PlatformTypeSafe && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
@@ -499,6 +520,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 	}
 	newAPIRequested := readNewAPIBoolExtra(accountExtra, NewAPIUpstreamEnabledExtraKey)
 	newAPIGroupRequested, _ := accountExtra[NewAPIGroupExtraKey].(string)
+	xcpcaiRateModelRequested, _ := accountExtra[XcpcaiRateModelExtraKey].(string)
+	baseURLRequested, _ := input.Credentials["base_url"].(string)
+	xcpcaiURL := input.Type == AccountTypeAPIKey && IsXcpcaiBaseURL(baseURLRequested)
 	// Probe/session state is system-managed. Only explicit account settings can enable it.
 	if input.Platform == PlatformOpenAI && input.Type == AccountTypeAPIKey && accountExtra[OpenAIIgnoreDefaultServiceTierDowngradeExtraKey] == true {
 		if err := validateOpenAITierEndpoint(input.Credentials); err != nil {
@@ -511,6 +535,8 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 	delete(accountExtra, UpstreamBillingProbeExtraKey)
 	delete(accountExtra, NewAPIUpstreamEnabledExtraKey)
 	delete(accountExtra, NewAPIGroupExtraKey)
+	delete(accountExtra, XcpcaiUpstreamEnabledExtraKey)
+	delete(accountExtra, XcpcaiRateModelExtraKey)
 	delete(accountExtra, OllamaCloudUsageSessionExtraKey)
 	delete(accountExtra, OllamaCloudUsageAutoRefreshExtraKey)
 	delete(accountExtra, OllamaCloudUsageSnapshotExtraKey)
@@ -541,6 +567,27 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		}
 		account.Extra[NewAPIUpstreamEnabledExtraKey] = true
 		account.Extra[NewAPIGroupExtraKey] = strings.TrimSpace(newAPIGroupRequested)
+	}
+	// xcpcai 由 base_url 自动识别，无需额外开关；命中时必须提供 portal token 与倍率基准模型。
+	if xcpcaiURL {
+		portalToken, _ := input.Credentials[XcpcaiPortalTokenCredentialKey].(string)
+		rateModel := strings.TrimSpace(xcpcaiRateModelRequested)
+		if strings.TrimSpace(portalToken) == "" || rateModel == "" {
+			return nil, ErrXcpcaiUpstreamIncomplete
+		}
+		if account.Extra == nil {
+			account.Extra = make(map[string]any)
+		}
+		account.Extra[XcpcaiUpstreamEnabledExtraKey] = true
+		account.Extra[XcpcaiRateModelExtraKey] = rateModel
+		account.Extra[UpstreamBillingProbeEnabledExtraKey] = true
+		account.Extra[UpstreamBillingRateSyncEnabledExtraKey] = true
+		delete(account.Extra, NewAPIUpstreamEnabledExtraKey)
+		delete(account.Extra, NewAPIGroupExtraKey)
+		delete(input.Credentials, NewAPIAccessTokenCredentialKey)
+		delete(input.Credentials, NewAPIUserIDCredentialKey)
+	} else if input.Credentials != nil {
+		delete(input.Credentials, XcpcaiPortalTokenCredentialKey)
 	}
 	groupSync := input.GroupSyncEnabled != nil && *input.GroupSyncEnabled
 	if groupSync && input.ProbeEnabled != nil && !*input.ProbeEnabled {
@@ -651,6 +698,11 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err != nil {
 		return nil, err
 	}
+	if isXcpcaiUpstreamAccount(account) {
+		if err := s.applyXcpcaiRateOnSave(ctx, account); err != nil {
+			return nil, err
+		}
+	}
 	// B2-③ 保存期无价门禁：ollama_cloud 账号的可出站模型名必须全部可定价。
 	if err := validateOllamaCloudAccountModelPricingGate(s.billingService, account); err != nil {
 		return nil, err
@@ -745,6 +797,8 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	previousProbeIdentity := upstreamBillingProbeIdentity(account)
 	wasNewAPIEnabled := isNewAPIUpstreamEnabled(account)
 	previousNewAPIIdentity := newAPIUpstreamIdentity(account)
+	wasXcpcaiEnabled := isXcpcaiUpstreamEnabled(account)
+	previousXcpcaiIdentity := xcpcaiUpstreamIdentity(account)
 	previousOllamaUsageIdentity := ollamaCloudUsageIdentity(account)
 	previousOpenCodeUsageIdentity := openCodeGoUsageIdentity(account)
 	// 安全/身份不变量(影子账号):通用更新路径被 edit/re-auth/refresh/batch 共用,
@@ -937,6 +991,53 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 	}
 
+	// xcpcai 由 base_url 自动识别：命中时要求门户 PAT + 倍率基准模型，并强制开启探测与倍率同步。
+	baseURLNow, _ := account.Credentials["base_url"].(string)
+	xcpcaiURLNow := account.Type == AccountTypeAPIKey && IsXcpcaiBaseURL(baseURLNow)
+	wantXcpcaiRateModel := strings.TrimSpace(account.GetExtraString(XcpcaiRateModelExtraKey))
+	if input.Extra != nil {
+		if raw, present := input.Extra[XcpcaiRateModelExtraKey]; present && raw != nil {
+			model, ok := raw.(string)
+			if !ok {
+				return nil, infraerrors.BadRequest("INVALID_XCPCAI_RATE_MODEL", "xcpcai_rate_model must be a string")
+			}
+			wantXcpcaiRateModel = strings.TrimSpace(model)
+		}
+	}
+	if xcpcaiURLNow {
+		portalToken := strings.TrimSpace(account.GetCredential(XcpcaiPortalTokenCredentialKey))
+		if portalToken == "" || wantXcpcaiRateModel == "" {
+			return nil, ErrXcpcaiUpstreamIncomplete
+		}
+		if account.Extra == nil {
+			account.Extra = make(map[string]any)
+		}
+		account.Extra[XcpcaiUpstreamEnabledExtraKey] = true
+		account.Extra[XcpcaiRateModelExtraKey] = wantXcpcaiRateModel
+		account.Extra[UpstreamBillingProbeEnabledExtraKey] = true
+		account.Extra[UpstreamBillingRateSyncEnabledExtraKey] = true
+		delete(account.Extra, NewAPIUpstreamEnabledExtraKey)
+		delete(account.Extra, NewAPIGroupExtraKey)
+		if account.Credentials != nil {
+			delete(account.Credentials, NewAPIAccessTokenCredentialKey)
+			delete(account.Credentials, NewAPIUserIDCredentialKey)
+		}
+		enabled := true
+		requestedProbeEnabledUpdate = &enabled
+		requestedRateSyncEnabledUpdate = &enabled
+	} else if wasXcpcaiEnabled {
+		disabled := false
+		requestedRateSyncEnabledUpdate = &disabled
+		if account.Extra != nil {
+			delete(account.Extra, XcpcaiUpstreamEnabledExtraKey)
+			delete(account.Extra, XcpcaiRateModelExtraKey)
+		}
+		if account.Credentials != nil {
+			delete(account.Credentials, XcpcaiPortalTokenCredentialKey)
+		}
+	}
+	xcpcaiIdentityChanged := !reflect.DeepEqual(previousXcpcaiIdentity, xcpcaiUpstreamIdentity(account))
+
 	if groupSyncUpdate != nil && *groupSyncUpdate {
 		if requestedProbeEnabledUpdate != nil && !*requestedProbeEnabledUpdate {
 			return nil, ErrUpstreamBillingGroupSyncRequiresProbe
@@ -1000,6 +1101,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if !reflect.DeepEqual(previousNewAPIIdentity, newAPIUpstreamIdentity(account)) && account.Extra != nil {
 		delete(account.Extra, UpstreamBillingProbeExtraKey)
 	}
+	if !reflect.DeepEqual(previousXcpcaiIdentity, xcpcaiUpstreamIdentity(account)) && account.Extra != nil {
+		delete(account.Extra, UpstreamBillingProbeExtraKey)
+	}
 	if account.Extra != nil {
 		if !IsOllamaCloudUsageAccount(account) {
 			delete(account.Extra, OllamaCloudUsageSessionExtraKey)
@@ -1051,7 +1155,7 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		// 变回去"），与批量路径一样直接拒绝。判断的是本次请求生效后的状态：上面
 		// 已把请求携带的两个开关落进 account.Extra，所以"同一请求关闭同步 + 改倍率"
 		// （用户显式收回所有权）会走到这里时读到 false，正常放行。
-		if upstreamBillingRateSyncEnabled(account) {
+		if upstreamBillingRateSyncEnabled(account) && !isXcpcaiUpstreamAccount(account) {
 			return nil, ErrUpstreamBillingRateSyncConflict
 		}
 		account.RateMultiplier = input.RateMultiplier
@@ -1118,11 +1222,18 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		// AdminAccountRepository.
 		updater, _ = s.accountRepo.(AccountBillingSettingsRepository)
 	}
+	rateMultiplierUpdate := input.RateMultiplier
+	if isXcpcaiUpstreamAccount(account) && (xcpcaiIdentityChanged || !wasXcpcaiEnabled) {
+		if err := s.applyXcpcaiRateOnSave(ctx, account); err != nil {
+			return nil, err
+		}
+		rateMultiplierUpdate = account.RateMultiplier
+	}
 	if updater != nil {
 		if err := updater.UpdateWithAccountBillingSettings(
 			ctx, account, AccountBillingSettingsUpdate{
 				ProbeEnabled: requestedProbeEnabledUpdate, RateSyncEnabled: requestedRateSyncEnabledUpdate,
-				GroupSyncEnabled: groupSyncUpdate, RateMultiplier: input.RateMultiplier,
+				GroupSyncEnabled: groupSyncUpdate, RateMultiplier: rateMultiplierUpdate,
 				SetName: input.Name != "", SetNotes: input.Notes != nil,
 			},
 		); err != nil {
@@ -1189,6 +1300,8 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 	delete(updates, UpstreamBillingProbeExtraKey)
 	delete(updates, NewAPIUpstreamEnabledExtraKey)
 	delete(updates, NewAPIGroupExtraKey)
+	delete(updates, XcpcaiUpstreamEnabledExtraKey)
+	delete(updates, XcpcaiRateModelExtraKey)
 	delete(updates, OllamaCloudUsageSessionExtraKey)
 	delete(updates, OllamaCloudUsageAutoRefreshExtraKey)
 	delete(updates, OllamaCloudUsageSnapshotExtraKey)
@@ -1269,6 +1382,8 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	delete(input.Extra, UpstreamBillingProbeExtraKey)
 	delete(input.Extra, NewAPIUpstreamEnabledExtraKey)
 	delete(input.Extra, NewAPIGroupExtraKey)
+	delete(input.Extra, XcpcaiUpstreamEnabledExtraKey)
+	delete(input.Extra, XcpcaiRateModelExtraKey)
 	delete(input.Extra, OllamaCloudUsageSessionExtraKey)
 	delete(input.Extra, OllamaCloudUsageAutoRefreshExtraKey)
 	delete(input.Extra, OllamaCloudUsageSnapshotExtraKey)

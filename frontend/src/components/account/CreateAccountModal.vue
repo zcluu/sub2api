@@ -1728,8 +1728,8 @@
           />
         </div>
 
-        <!-- NewAPI 上游模式 -->
-        <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <!-- NewAPI 上游模式（xcpcai 自动识别，不展示该开关） -->
+        <div v-if="!isXcpcaiBaseUrl" class="border-t border-gray-200 pt-4 dark:border-dark-600">
           <div class="flex items-center justify-between gap-4">
             <div>
               <label class="input-label mb-0">{{
@@ -1803,6 +1803,57 @@
                 {{ t('admin.accounts.upstreamBilling.newAPIUpstream.groupHint') }}
               </p>
             </div>
+          </div>
+        </div>
+
+        <!-- xcpcai 上游模式：由 base_url 自动识别 -->
+        <div v-if="isXcpcaiBaseUrl" class="space-y-4 border-t border-gray-200 pt-4 dark:border-dark-600">
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.enableHint') }}
+          </p>
+          <div>
+            <label class="input-label">{{
+              t('admin.accounts.upstreamBilling.xcpcaiUpstream.portalToken')
+            }}</label>
+            <input
+              v-model="xcpcaiPortalToken"
+              type="password"
+              class="input font-mono"
+              data-testid="xcpcai-portal-token"
+              autocomplete="off"
+              :placeholder="t('admin.accounts.upstreamBilling.xcpcaiUpstream.portalTokenPlaceholder')"
+            />
+          </div>
+          <div>
+            <label class="input-label">{{
+              t('admin.accounts.upstreamBilling.xcpcaiUpstream.rateModel')
+            }}</label>
+            <select v-model="xcpcaiRateModel" class="input" data-testid="xcpcai-rate-model">
+              <option value="">
+                {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.rateModelPlaceholder') }}
+              </option>
+              <option v-for="item in xcpcaiModelRatios" :key="item.model_id" :value="item.model_id">
+                {{ item.model_id }} (×{{ item.ratio }})
+              </option>
+            </select>
+            <p v-if="xcpcaiModelRatiosLoading" class="input-hint">
+              {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.loading') }}
+            </p>
+            <p
+              v-else-if="xcpcaiModelRatiosError"
+              class="mt-1 text-xs text-red-600 dark:text-red-400"
+            >
+              {{ xcpcaiModelRatiosError }}
+            </p>
+            <p
+              v-else-if="xcpcaiModelRatiosAttempted && xcpcaiModelRatios.length === 0"
+              class="input-hint"
+            >
+              {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.noModels') }}
+            </p>
+            <p v-else-if="!xcpcaiModelRatiosAttempted" class="input-hint">
+              {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.rateModelHint') }}
+            </p>
           </div>
         </div>
 
@@ -4470,7 +4521,8 @@ import {
   isValidWildcardPattern
 } from '@/composables/useModelWhitelist'
 import { adminAPI } from '@/api/admin'
-import type { NewAPIGroupInfo } from '@/api/admin/accounts'
+import type { NewAPIGroupInfo, XcpcaiModelRatioInfo } from '@/api/admin/accounts'
+import { isXcpcaiBaseUrl as matchesXcpcaiBaseUrl } from '@/components/account/xcpcaiUpstream'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import {
@@ -4853,6 +4905,82 @@ watch(newAPIUpstreamEnabled, (enabled) => {
     newAPIGroupsError.value = ''
     newAPIAttempted.value = false
   }
+})
+
+// ── xcpcai 上游模式（由 base_url 自动识别） ──
+const isXcpcaiBaseUrl = computed(() => matchesXcpcaiBaseUrl(apiKeyBaseUrl.value))
+const xcpcaiPortalToken = ref('')
+const xcpcaiRateModel = ref('')
+const xcpcaiModelRatios = ref<XcpcaiModelRatioInfo[]>([])
+const xcpcaiModelRatiosLoading = ref(false)
+const xcpcaiModelRatiosError = ref('')
+const xcpcaiModelRatiosAttempted = ref(false)
+let xcpcaiModelRatiosAbort: AbortController | null = null
+let xcpcaiModelRatiosTimer: ReturnType<typeof setTimeout> | null = null
+
+const fetchXcpcaiModelRatioList = async () => {
+  if (!isXcpcaiBaseUrl.value) return
+  const token = xcpcaiPortalToken.value.trim()
+  const baseURL = apiKeyBaseUrl.value.trim()
+  if (!token || !baseURL) {
+    xcpcaiModelRatios.value = []
+    xcpcaiRateModel.value = ''
+    xcpcaiModelRatiosAttempted.value = false
+    return
+  }
+  xcpcaiModelRatiosAbort?.abort()
+  const controller = new AbortController()
+  xcpcaiModelRatiosAbort = controller
+  xcpcaiModelRatiosLoading.value = true
+  xcpcaiModelRatiosError.value = ''
+  xcpcaiModelRatiosAttempted.value = true
+  try {
+    const models = await adminAPI.accounts.fetchXcpcaiModelRatios(
+      {
+        platform: form.platform,
+        base_url: baseURL,
+        portal_token: token,
+        proxy_id: form.proxy_id ?? null
+      },
+      controller.signal
+    )
+    if (controller.signal.aborted) return
+    xcpcaiModelRatios.value = models
+    const valid = models.some((item) => item.model_id === xcpcaiRateModel.value)
+    if (!valid) {
+      const preferred = models.find((item) => item.model_id === 'gpt-6.3-astra')
+      xcpcaiRateModel.value = preferred?.model_id ?? ''
+    }
+  } catch (error) {
+    if (controller.signal.aborted) return
+    xcpcaiModelRatios.value = []
+    xcpcaiRateModel.value = ''
+    xcpcaiModelRatiosError.value = t('admin.accounts.upstreamBilling.xcpcaiUpstream.fetchFailed')
+  } finally {
+    if (!controller.signal.aborted) xcpcaiModelRatiosLoading.value = false
+  }
+}
+
+const scheduleXcpcaiModelRatioFetch = () => {
+  if (xcpcaiModelRatiosTimer) clearTimeout(xcpcaiModelRatiosTimer)
+  xcpcaiModelRatiosTimer = setTimeout(() => {
+    xcpcaiModelRatiosTimer = null
+    void fetchXcpcaiModelRatioList()
+  }, 400)
+}
+
+watch([isXcpcaiBaseUrl, xcpcaiPortalToken, apiKeyBaseUrl], () => {
+  xcpcaiModelRatiosAbort?.abort()
+  if (!isXcpcaiBaseUrl.value) {
+    xcpcaiPortalToken.value = ''
+    xcpcaiRateModel.value = ''
+    xcpcaiModelRatios.value = []
+    xcpcaiModelRatiosError.value = ''
+    xcpcaiModelRatiosAttempted.value = false
+    xcpcaiModelRatiosLoading.value = false
+    return
+  }
+  scheduleXcpcaiModelRatioFetch()
 })
 
 // ── 国产供应商（Kimi / Zhipu / DeepSeek）账号类型、API 协议与端点 ──
@@ -6207,6 +6335,12 @@ const resetForm = () => {
   newAPIGroupsError.value = ''
   newAPIAttempted.value = false
   newAPIGroupsLoading.value = false
+  xcpcaiPortalToken.value = ''
+  xcpcaiRateModel.value = ''
+  xcpcaiModelRatios.value = []
+  xcpcaiModelRatiosError.value = ''
+  xcpcaiModelRatiosAttempted.value = false
+  xcpcaiModelRatiosLoading.value = false
   createSchedulingThresholdOverrideEnabled.value = false
   createSchedulingThresholdOverrideValue.value = 100
   editQuotaLimit.value = null
@@ -6724,6 +6858,11 @@ const handleSubmit = async () => {
     appStore.showError(t('admin.accounts.upstreamBilling.newAPIUpstream.incomplete'))
     return
   }
+  const xcpcaiSubmit = isXcpcaiBaseUrl.value
+  if (xcpcaiSubmit && (!xcpcaiPortalToken.value.trim() || !xcpcaiRateModel.value)) {
+    appStore.showError(t('admin.accounts.upstreamBilling.xcpcaiUpstream.incomplete'))
+    return
+  }
 
   // Determine default base URL based on platform
   const defaultBaseUrl =
@@ -6748,6 +6887,9 @@ const handleSubmit = async () => {
   if (newAPIUpstreamEnabled.value) {
     credentials.newapi_access_token = newAPIAccessToken.value.trim()
     credentials.newapi_user_id = newAPIUserID.value.trim()
+  }
+  if (xcpcaiSubmit) {
+    credentials.xcpcai_portal_token = xcpcaiPortalToken.value.trim()
   }
 
   // 多协议 API Key 供应商：账号模式 + 协议 + 对应端点写入凭据；后端按 account_mode 路由
@@ -6860,6 +7002,10 @@ const handleSubmit = async () => {
   if (newAPIUpstreamEnabled.value) {
     extra.newapi_upstream_enabled = true
     extra.newapi_group = newAPIGroup.value
+  }
+  if (xcpcaiSubmit) {
+    extra.xcpcai_upstream_enabled = true
+    extra.xcpcai_rate_model = xcpcaiRateModel.value
   }
 
   await doCreateAccount({

@@ -277,8 +277,8 @@
           <p class="input-hint">{{ t('admin.accounts.leaveEmptyToKeep') }}</p>
         </div>
 
-        <!-- NewAPI 上游模式 -->
-        <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <!-- NewAPI 上游模式（xcpcai 自动识别，不展示该开关） -->
+        <div v-if="!isXcpcaiBaseUrl" class="border-t border-gray-200 pt-4 dark:border-dark-600">
           <div class="flex items-center justify-between gap-4">
             <div>
               <label class="input-label mb-0">{{
@@ -355,6 +355,60 @@
                 {{ t('admin.accounts.upstreamBilling.newAPIUpstream.groupHint') }}
               </p>
             </div>
+          </div>
+        </div>
+
+        <!-- xcpcai 上游模式：由 base_url 自动识别 -->
+        <div v-if="isXcpcaiBaseUrl" class="space-y-4 border-t border-gray-200 pt-4 dark:border-dark-600">
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.enableHint') }}
+          </p>
+          <div>
+            <label class="input-label">{{
+              t('admin.accounts.upstreamBilling.xcpcaiUpstream.portalToken')
+            }}</label>
+            <input
+              v-model="xcpcaiPortalToken"
+              type="password"
+              class="input font-mono"
+              data-testid="xcpcai-portal-token"
+              autocomplete="new-password"
+              :placeholder="t('admin.accounts.upstreamBilling.xcpcaiUpstream.portalTokenPlaceholder')"
+            />
+            <p class="input-hint">
+              {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.portalTokenKeepHint') }}
+            </p>
+          </div>
+          <div>
+            <label class="input-label">{{
+              t('admin.accounts.upstreamBilling.xcpcaiUpstream.rateModel')
+            }}</label>
+            <select v-model="xcpcaiRateModel" class="input" data-testid="xcpcai-rate-model">
+              <option value="">
+                {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.rateModelPlaceholder') }}
+              </option>
+              <option v-for="item in xcpcaiModelRatios" :key="item.model_id" :value="item.model_id">
+                {{ item.model_id }} (×{{ item.ratio }})
+              </option>
+            </select>
+            <p v-if="xcpcaiModelRatiosLoading" class="input-hint">
+              {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.loading') }}
+            </p>
+            <p
+              v-else-if="xcpcaiModelRatiosError"
+              class="mt-1 text-xs text-red-600 dark:text-red-400"
+            >
+              {{ xcpcaiModelRatiosError }}
+            </p>
+            <p
+              v-else-if="xcpcaiModelRatiosAttempted && xcpcaiModelRatios.length === 0"
+              class="input-hint"
+            >
+              {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.noModels') }}
+            </p>
+            <p v-else-if="!xcpcaiModelRatiosAttempted" class="input-hint">
+              {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.rateModelHint') }}
+            </p>
           </div>
         </div>
 
@@ -2097,7 +2151,14 @@
                 {{ t('admin.accounts.upstreamBilling.syncRateHint') }}
               </p>
               <p
-                v-if="newAPIRateSyncLocked"
+                v-if="isXcpcaiBaseUrl"
+                class="mt-1 text-xs text-amber-600 dark:text-amber-400"
+                data-testid="xcpcai-rate-sync-locked-hint"
+              >
+                {{ t('admin.accounts.upstreamBilling.xcpcaiUpstream.rateSyncAutoHint') }}
+              </p>
+              <p
+                v-else-if="newAPIRateSyncLocked"
                 class="mt-1 text-xs text-amber-600 dark:text-amber-400"
                 data-testid="newapi-rate-sync-locked-hint"
               >
@@ -2105,8 +2166,8 @@
               </p>
             </div>
             <div
-              :class="newAPIRateSyncLocked ? 'pointer-events-none opacity-50' : ''"
-              :aria-disabled="newAPIRateSyncLocked"
+              :class="rateSyncToggleLocked ? 'pointer-events-none opacity-50' : ''"
+              :aria-disabled="rateSyncToggleLocked"
             >
               <Toggle
                 :model-value="upstreamBillingRateSyncEnabled"
@@ -3684,7 +3745,8 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 
 import { adminAPI } from '@/api/admin'
-import type { NewAPIGroupInfo } from '@/api/admin/accounts'
+import type { NewAPIGroupInfo, XcpcaiModelRatioInfo } from '@/api/admin/accounts'
+import { isXcpcaiBaseUrl as matchesXcpcaiBaseUrl } from '@/components/account/xcpcaiUpstream'
 import { SCHEDULING_THRESHOLD_PLATFORMS } from '@/api/admin/settings'
 import { useQuotaNotifyState } from '@/composables/useQuotaNotifyState'
 import type {
@@ -4937,6 +4999,10 @@ const form = reactive({
 })
 
 const handleUpstreamBillingRateSyncChange = (enabled: boolean) => {
+  if (isXcpcaiBaseUrl.value) {
+    appStore.showError(t('admin.accounts.upstreamBilling.xcpcaiUpstream.rateSyncAutoHint'))
+    return
+  }
   if (enabled && newAPIRateSyncLocked.value) {
     appStore.showError(t('admin.accounts.upstreamBilling.newAPIUpstream.rateSyncNeedsConfig'))
     return
@@ -4952,6 +5018,8 @@ const billingBaseUrl = computed(() => (
     ? editAdaptiveBaseUrls.value.chat_completions
     : editBaseUrl.value
 ).trim())
+const isXcpcaiBaseUrl = computed(() => matchesXcpcaiBaseUrl(billingBaseUrl.value))
+const rateSyncToggleLocked = computed(() => isXcpcaiBaseUrl.value || newAPIRateSyncLocked.value)
 const savedBillingBaseUrl = ref('')
 const upstreamGroupSource = computed(() => {
   const account = props.account
@@ -5058,6 +5126,99 @@ watch([newAPIUpstreamEnabled, newAPIConfigComplete], ([enabled, complete]) => {
   if (enabled && !complete) {
     upstreamBillingRateSyncEnabled.value = false
   }
+})
+
+// ── xcpcai 上游模式（由 base_url 自动识别） ──
+const xcpcaiPortalToken = ref('')
+const xcpcaiRateModel = ref('')
+const xcpcaiModelRatios = ref<XcpcaiModelRatioInfo[]>([])
+const xcpcaiModelRatiosLoading = ref(false)
+const xcpcaiModelRatiosError = ref('')
+const xcpcaiModelRatiosAttempted = ref(false)
+const savedXcpcaiRateModel = ref('')
+let xcpcaiModelRatiosAbort: AbortController | null = null
+let xcpcaiModelRatiosTimer: ReturnType<typeof setTimeout> | null = null
+
+const xcpcaiModelRatioSource = computed(() => {
+  const account = props.account
+  if (!account || !isXcpcaiBaseUrl.value || !billingBaseUrl.value) return null
+  const token = xcpcaiPortalToken.value.trim()
+  if (token) {
+    return {
+      platform: account.platform,
+      base_url: billingBaseUrl.value,
+      portal_token: token,
+      proxy_id: form.proxy_id
+    }
+  }
+  if (
+    billingBaseUrl.value === savedBillingBaseUrl.value &&
+    form.proxy_id === account.proxy_id &&
+    savedXcpcaiRateModel.value !== ''
+  ) {
+    return { account_id: account.id }
+  }
+  return null
+})
+
+const fetchXcpcaiModelRatioList = async () => {
+  if (!isXcpcaiBaseUrl.value) return
+  const source = xcpcaiModelRatioSource.value
+  if (!source) {
+    xcpcaiModelRatios.value = []
+    xcpcaiModelRatiosError.value = ''
+    xcpcaiModelRatiosAttempted.value = false
+    return
+  }
+  xcpcaiModelRatiosAbort?.abort()
+  const controller = new AbortController()
+  xcpcaiModelRatiosAbort = controller
+  xcpcaiModelRatiosLoading.value = true
+  xcpcaiModelRatiosError.value = ''
+  xcpcaiModelRatiosAttempted.value = true
+  try {
+    const models = await adminAPI.accounts.fetchXcpcaiModelRatios(source, controller.signal)
+    if (controller.signal.aborted) return
+    xcpcaiModelRatios.value = models
+    if (xcpcaiRateModel.value && !models.some((item) => item.model_id === xcpcaiRateModel.value)) {
+      xcpcaiRateModel.value = ''
+    }
+  } catch (error) {
+    if (controller.signal.aborted) return
+    xcpcaiModelRatios.value = []
+    xcpcaiModelRatiosError.value = t('admin.accounts.upstreamBilling.xcpcaiUpstream.fetchFailed')
+  } finally {
+    if (!controller.signal.aborted) xcpcaiModelRatiosLoading.value = false
+  }
+}
+
+const scheduleXcpcaiModelRatioFetch = () => {
+  if (xcpcaiModelRatiosTimer) clearTimeout(xcpcaiModelRatiosTimer)
+  xcpcaiModelRatiosTimer = setTimeout(() => {
+    xcpcaiModelRatiosTimer = null
+    void fetchXcpcaiModelRatioList()
+  }, 400)
+}
+
+watch(isXcpcaiBaseUrl, (enabled) => {
+  xcpcaiModelRatiosAbort?.abort()
+  if (enabled) {
+    upstreamBillingAutoProbeEnabled.value = true
+    upstreamBillingRateSyncEnabled.value = true
+  } else {
+    upstreamBillingRateSyncEnabled.value = false
+    xcpcaiPortalToken.value = ''
+    xcpcaiRateModel.value = ''
+    xcpcaiModelRatios.value = []
+    xcpcaiModelRatiosError.value = ''
+    xcpcaiModelRatiosAttempted.value = false
+    xcpcaiModelRatiosLoading.value = false
+  }
+})
+
+watch([isXcpcaiBaseUrl, xcpcaiPortalToken, billingBaseUrl], () => {
+  if (!isXcpcaiBaseUrl.value) return
+  scheduleXcpcaiModelRatioFetch()
 })
 
 const handleUpstreamBillingAutoProbeChange = (enabled: boolean) => {
@@ -5650,8 +5811,20 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   newAPIGroupsLoading.value = false
   savedNewAPIUserID.value = newAPIUserID.value
   savedBillingBaseUrl.value = billingBaseUrl.value
+  // xcpcai 上游模式
+  xcpcaiPortalToken.value = ''
+  xcpcaiRateModel.value =
+    typeof extra?.xcpcai_rate_model === 'string' ? extra.xcpcai_rate_model.trim() : ''
+  savedXcpcaiRateModel.value = xcpcaiRateModel.value
+  xcpcaiModelRatios.value = []
+  xcpcaiModelRatiosError.value = ''
+  xcpcaiModelRatiosAttempted.value = false
+  xcpcaiModelRatiosLoading.value = false
   if (newAPIUpstreamEnabled.value) {
     scheduleNewAPIGroupFetch()
+  }
+  if (isXcpcaiBaseUrl.value) {
+    scheduleXcpcaiModelRatioFetch()
   }
 }
 
@@ -6304,6 +6477,11 @@ const handleSubmit = async () => {
     appStore.showError(t('admin.accounts.upstreamBilling.newAPIUpstream.incomplete'))
     return
   }
+  const xcpcaiSubmit = isXcpcaiBaseUrl.value
+  if (xcpcaiSubmit && !xcpcaiRateModel.value) {
+    appStore.showError(t('admin.accounts.upstreamBilling.xcpcaiUpstream.incomplete'))
+    return
+  }
 
   const updatePayload: Record<string, unknown> = { ...form }
   try {
@@ -6352,6 +6530,15 @@ const handleSubmit = async () => {
       } else {
         delete newCredentials.newapi_access_token
         delete newCredentials.newapi_user_id
+      }
+
+      // xcpcai 门户 token：留空时交由后端 MergePreservingSensitiveCreds 保留旧值。
+      if (xcpcaiSubmit) {
+        if (xcpcaiPortalToken.value.trim()) {
+          newCredentials.xcpcai_portal_token = xcpcaiPortalToken.value.trim()
+        }
+      } else {
+        delete newCredentials.xcpcai_portal_token
       }
 
       // 国产供应商：模式与协议写入凭据（决定额度/余额探测与转发端点/格式）。
@@ -7166,6 +7353,13 @@ const handleSubmit = async () => {
       } else {
         delete newExtra.newapi_upstream_enabled
         delete newExtra.newapi_group
+      }
+      if (xcpcaiSubmit) {
+        newExtra.xcpcai_upstream_enabled = true
+        newExtra.xcpcai_rate_model = xcpcaiRateModel.value
+      } else {
+        delete newExtra.xcpcai_upstream_enabled
+        delete newExtra.xcpcai_rate_model
       }
       updatePayload.extra = newExtra
     }

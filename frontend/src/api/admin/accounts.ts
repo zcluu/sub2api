@@ -1090,6 +1090,31 @@ export async function fetchNewAPIGroups(source: NewAPIGroupSource, signal?: Abor
   return data.groups ?? []
 }
 
+export type XcpcaiModelRatioInfo = {
+  model_id: string
+  display_name: string
+  input_price: number
+  output_price: number
+  cached_price: number
+  ratio: number
+}
+
+export type XcpcaiModelRatioSource = { account_id: number } | {
+  platform: string
+  base_url: string
+  portal_token: string
+  proxy_id?: number | null
+}
+
+export async function fetchXcpcaiModelRatios(source: XcpcaiModelRatioSource, signal?: AbortSignal): Promise<XcpcaiModelRatioInfo[]> {
+  const { data } = await apiClient.post<{ models: XcpcaiModelRatioInfo[] }>(
+    '/admin/accounts/xcpcai/model-ratios',
+    source,
+    { signal }
+  )
+  return data.models ?? []
+}
+
 export async function probeUpstreamBillingBatch(accountIds: number[]): Promise<UpstreamBillingProbeResult[]> {
   const { data } = await apiClient.post<{ results: UpstreamBillingProbeResult[] }>(
     '/admin/accounts/upstream-billing-probe/batch',
@@ -1232,6 +1257,7 @@ export const accountsAPI = {
   probeUpstreamBilling,
   previewUpstreamGroup,
   fetchNewAPIGroups,
+  fetchXcpcaiModelRatios,
   probeUpstreamBillingBatch,
   getOllamaCloudUsageSettings,
   updateOllamaCloudUsageSettings,

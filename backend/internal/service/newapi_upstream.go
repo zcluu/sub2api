@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"net/http"
 	"sort"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/tidwall/gjson"
 )
 
@@ -138,71 +136,17 @@ func newAPIGroupsURL(baseURL string) string {
 
 // ListNewAPIGroups fetches the groups visible to the configured NewAPI user.
 func (s *UpstreamBillingProbeService) ListNewAPIGroups(ctx context.Context, account *Account) ([]NewAPIGroupInfo, error) {
-	if account == nil || account.Type != AccountTypeAPIKey {
-		return nil, ErrNewAPIUpstreamIncomplete
-	}
 	accessToken := strings.TrimSpace(account.GetCredential(NewAPIAccessTokenCredentialKey))
 	userID := strings.TrimSpace(account.GetCredential(NewAPIUserIDCredentialKey))
 	if accessToken == "" || userID == "" {
 		return nil, ErrNewAPIUpstreamIncomplete
 	}
-	baseURL := strings.TrimSpace(account.GetCredential("base_url"))
-	if baseURL == "" {
-		return nil, errors.New("missing_base_url")
-	}
-	if s.accountTestService == nil || s.accountTestService.httpUpstream == nil {
-		return nil, errors.New("transport_unavailable")
-	}
-	normalizedBaseURL, err := s.accountTestService.validateUpstreamBaseURL(baseURL)
+	body, err := s.doUpstreamDashboardGet(ctx, account, newAPIGroupsURL, map[string]string{
+		"Authorization": accessToken,
+		"New-Api-User":  userID,
+	})
 	if err != nil {
-		return nil, errors.New("invalid_base_url")
-	}
-	proxyURL := ""
-	if account.ProxyID != nil {
-		if account.Proxy == nil {
-			return nil, errors.New("proxy_unavailable")
-		}
-		if account.Proxy.ID != *account.ProxyID {
-			return nil, ErrUpstreamBillingProbeIdentityChanged
-		}
-		proxyURL = account.Proxy.URL()
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, upstreamBillingProbeRequestTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, newAPIGroupsURL(normalizedBaseURL), nil)
-	if err != nil {
-		return nil, errors.New("request_build_failed")
-	}
-	profile := HTTPUpstreamProfileDefault
-	if account.Platform == PlatformOpenAI {
-		profile = HTTPUpstreamProfileOpenAI
-	}
-	req = req.WithContext(WithHTTPUpstreamRedirectsDisabled(WithHTTPUpstreamProfile(req.Context(), profile)))
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", accessToken)
-	req.Header.Set("New-Api-User", userID)
-	account.ApplyHeaderOverrides(req.Context(), req.Header)
-	var tlsProfile *tlsfingerprint.Profile
-	if s.accountTestService.tlsFPProfileService != nil {
-		tlsProfile = s.accountTestService.tlsFPProfileService.ResolveTLSProfile(account)
-	}
-	resp, err := s.accountTestService.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, tlsProfile)
-	if err != nil {
-		return nil, errors.New("request_failed")
-	}
-	if resp == nil || resp.Body == nil {
-		return nil, errors.New("empty_response")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, errors.New("http_error")
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, upstreamBillingProbeMaxBodyBytes+1))
-	if err != nil {
-		return nil, errors.New("response_read_failed")
-	}
-	if len(body) > upstreamBillingProbeMaxBodyBytes {
-		return nil, errors.New("response_too_large")
+		return nil, err
 	}
 	data := gjson.GetBytes(body, "data")
 	if !data.Exists() || data.Type != gjson.JSON {

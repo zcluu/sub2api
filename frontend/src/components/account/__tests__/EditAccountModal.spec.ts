@@ -12,11 +12,13 @@ const {
   checkMixedChannelRiskMock,
   previewUpstreamGroup,
   fetchNewAPIGroupsMock,
+  fetchXcpcaiModelRatiosMock,
   authIsSimpleMode
 } = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
   previewUpstreamGroup: vi.fn(),
   fetchNewAPIGroupsMock: vi.fn(),
+  fetchXcpcaiModelRatiosMock: vi.fn(),
   checkMixedChannelRiskMock: vi.fn(),
   authIsSimpleMode: { value: true }
 }))
@@ -43,6 +45,7 @@ vi.mock('@/api/admin', () => ({
       update: updateAccountMock,
       previewUpstreamGroup,
       fetchNewAPIGroups: fetchNewAPIGroupsMock,
+      fetchXcpcaiModelRatios: fetchXcpcaiModelRatiosMock,
       checkMixedChannelRisk: checkMixedChannelRiskMock
     },
     settings: {
@@ -1574,7 +1577,7 @@ describe('EditAccountModal', () => {
     const account = buildAccount()
     account.credentials = {
       api_key: 'sk-test',
-      base_url: 'https://xcpcai.com/v1',
+      base_url: 'https://newapi.example.com/v1',
       newapi_user_id: '34'
     }
     account.extra = {
@@ -1613,7 +1616,7 @@ describe('EditAccountModal', () => {
     const account = buildAccount()
     account.credentials = {
       api_key: 'sk-test',
-      base_url: 'https://xcpcai.com/v1',
+      base_url: 'https://newapi.example.com/v1',
       newapi_user_id: '34'
     }
     account.extra = {
@@ -1654,7 +1657,7 @@ describe('EditAccountModal', () => {
     const account = buildAccount()
     account.credentials = {
       api_key: 'sk-test',
-      base_url: 'https://xcpcai.com/v1',
+      base_url: 'https://newapi.example.com/v1',
       newapi_user_id: '34'
     }
     account.extra = {
@@ -1676,6 +1679,72 @@ describe('EditAccountModal', () => {
     expect(
       wrapper.get('[data-testid="upstream-billing-rate-sync"]').attributes('aria-checked')
     ).toBe('false')
+    wrapper.unmount()
+  })
+
+  it('loads xcpcai computed ratios, locks rate sync, and clears config when switching away', async () => {
+    const account = buildAccount()
+    account.credentials = {
+      api_key: 'sk-test',
+      base_url: 'https://xcpcai.com/v1'
+    }
+    account.extra = {
+      xcpcai_upstream_enabled: true,
+      xcpcai_rate_model: 'gpt-6.3-astra',
+      upstream_billing_probe_enabled: true,
+      upstream_billing_rate_sync_enabled: true
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+    fetchXcpcaiModelRatiosMock.mockReset().mockResolvedValue([
+      {
+        model_id: 'gpt-6.3-astra',
+        display_name: 'gpt-6.3-astra',
+        input_price: 0.4,
+        output_price: 2,
+        cached_price: 0.02,
+        ratio: 0.05
+      }
+    ])
+
+    const wrapper = mountModal(account)
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    await flushPromises()
+
+    expect(fetchXcpcaiModelRatiosMock).toHaveBeenCalledWith({ account_id: account.id }, expect.anything())
+    expect(wrapper.find('[data-testid="newapi-upstream-enabled"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLSelectElement>('[data-testid="xcpcai-rate-model"]').element.value).toBe(
+      'gpt-6.3-astra'
+    )
+    expect(wrapper.find('[data-testid="xcpcai-rate-sync-locked-hint"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="upstream-billing-rate-sync"]').trigger('click')
+    expect(
+      wrapper.get('[data-testid="upstream-billing-rate-sync"]').attributes('aria-checked')
+    ).toBe('true')
+
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    const payload = updateAccountMock.mock.calls[0]?.[1]
+    expect(payload.extra).toMatchObject({
+      xcpcai_upstream_enabled: true,
+      xcpcai_rate_model: 'gpt-6.3-astra'
+    })
+    expect(payload.upstream_billing_rate_sync_enabled).toBe(true)
+    expect(payload.credentials).not.toHaveProperty('newapi_access_token')
+
+    const baseUrlInput = wrapper
+      .findAll('form#edit-account-form input[type="text"]')
+      .find((input) => (input.element as HTMLInputElement).value === 'https://xcpcai.com/v1')
+    expect(baseUrlInput).toBeDefined()
+    await baseUrlInput!.setValue('https://newapi.example.com/v1')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+
+    const clearedPayload = updateAccountMock.mock.calls[1]?.[1]
+    expect(clearedPayload.extra).not.toHaveProperty('xcpcai_upstream_enabled')
+    expect(clearedPayload.extra).not.toHaveProperty('xcpcai_rate_model')
+    expect(clearedPayload.upstream_billing_rate_sync_enabled).toBe(false)
     wrapper.unmount()
   })
 
