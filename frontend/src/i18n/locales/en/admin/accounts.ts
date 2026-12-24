@@ -259,6 +259,7 @@ export default {
       },
       columns: {
         name: 'Name',
+        balance: 'Balance',
         id: 'Account ID',
         platformType: 'Platform/Type',
         platform: 'Platform',
@@ -380,6 +381,7 @@ export default {
         noPeakRate: 'Peak rate: disabled',
         effectiveRate: 'Current rate: {value}x',
         updatedAt: 'Updated: {value}',
+        balanceUpdatedAt: 'Balance updated: {value}',
         nextProbeAt: 'Next probe: {value}',
         lastDetectedRate: 'Last detected rate: {value}x',
         lastDetectedAt: 'Last detected: {value}',

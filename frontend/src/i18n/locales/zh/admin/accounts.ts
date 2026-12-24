@@ -103,6 +103,7 @@ export default {
       groupCountTotal: '共 {count} 个分组',
       columns: {
         name: '名称',
+        balance: '余额',
         id: '账号ID',
         platformType: '平台/类型',
         platform: '平台',
@@ -224,6 +225,7 @@ export default {
         noPeakRate: '高峰倍率：未启用',
         effectiveRate: '当前倍率：{value}x',
         updatedAt: '更新时间：{value}',
+        balanceUpdatedAt: '余额更新时间：{value}',
         nextProbeAt: '下一次探测：{value}',
         lastDetectedRate: '上次探测倍率：{value}x',
         lastDetectedAt: '上次探测时间：{value}',

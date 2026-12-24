@@ -638,7 +638,19 @@ type upstreamBillingReply struct {
 
 var errBillingUnsupported = errors.New("unsupported")
 
-func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account *Account, includeGroup bool, now time.Time) (upstreamBillingReply, error) {
+const (
+	upstreamBalanceDataKey           = "balance"
+	upstreamBalanceUnitDataKey       = "balance_unit"
+	upstreamBalanceObservedAtDataKey = "balance_observed_at"
+)
+
+func (s *UpstreamBillingProbeService) fetchAPIKeyUpstreamJSON(
+	ctx context.Context,
+	account *Account,
+	endpointPath string,
+	query url.Values,
+	now time.Time,
+) (upstreamBillingReply, error) {
 	var result upstreamBillingReply
 	if s.accountTestService == nil || s.accountTestService.httpUpstream == nil {
 		return result, errors.New("transport_unavailable")
@@ -679,16 +691,14 @@ func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account 
 		}
 		proxyURL = account.Proxy.URL()
 	}
-	probeURL := buildOpenAIEndpointURL(normalizedBaseURL, "/v1/sub2api/billing")
+	probeURL := buildOpenAIEndpointURL(normalizedBaseURL, endpointPath)
 	probeCtx, cancel := context.WithTimeout(ctx, upstreamBillingProbeRequestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probeURL, nil)
 	if err != nil {
 		return result, errors.New("request_build_failed")
 	}
-	if includeGroup {
-		query := req.URL.Query()
-		query.Set("include", "group")
+	if len(query) > 0 {
 		req.URL.RawQuery = query.Encode()
 	}
 	// OpenAI 账号保持官方 openai 传输画像；其他平台探测走默认画像。
@@ -730,6 +740,61 @@ func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account 
 	}
 	result.body = body
 	return result, nil
+}
+
+func (s *UpstreamBillingProbeService) fetchBilling(ctx context.Context, account *Account, includeGroup bool, now time.Time) (upstreamBillingReply, error) {
+	var query url.Values
+	if includeGroup {
+		query = url.Values{"include": []string{"group"}}
+	}
+	return s.fetchAPIKeyUpstreamJSON(ctx, account, "/v1/sub2api/billing", query, now)
+}
+
+type sub2APIUsageProbeResponse struct {
+	Mode      string   `json:"mode"`
+	Balance   *float64 `json:"balance"`
+	Remaining *float64 `json:"remaining"`
+	Unit      string   `json:"unit"`
+}
+
+// fetchUsageBalance reads the wallet balance (or remaining quota) exposed by a
+// standard Sub2API upstream's /v1/usage endpoint. The balance is best-effort:
+// any failure simply leaves the account without a balance value.
+func (s *UpstreamBillingProbeService) fetchUsageBalance(ctx context.Context, account *Account, now time.Time) (float64, string, bool) {
+	reply, err := s.fetchAPIKeyUpstreamJSON(ctx, account, "/v1/usage", nil, now)
+	if err != nil {
+		return 0, "", false
+	}
+	var response sub2APIUsageProbeResponse
+	if err := json.Unmarshal(reply.body, &response); err != nil {
+		return 0, "", false
+	}
+	var value float64
+	switch {
+	case response.Balance != nil:
+		value = *response.Balance
+	case response.Remaining != nil:
+		value = *response.Remaining
+	default:
+		return 0, "", false
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, "", false
+	}
+	return value, sanitizeBalanceUnit(response.Unit), true
+}
+
+func sanitizeBalanceUnit(raw string) string {
+	unit := strings.ToUpper(strings.TrimSpace(raw))
+	if unit == "" || len(unit) > 8 {
+		return "USD"
+	}
+	for _, r := range unit {
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-' {
+			return "USD"
+		}
+	}
+	return unit
 }
 
 // PreviewGroup fetches only the display text for the account editor. It does not persist probe results.
@@ -822,6 +887,7 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	now := s.currentTime().UTC()
 	groupSync, _ := account.Extra[UpstreamBillingGroupSyncEnabledExtraKey].(bool)
 	includeGroup := groupSync && upstreamBillingProbeEnabled(account)
+	standardSub2API := !isXcpcaiUpstreamAccount(account) && !isNewAPIUpstreamAccount(account)
 	var reply upstreamBillingReply
 	var err error
 	if isXcpcaiUpstreamAccount(account) {
@@ -840,6 +906,20 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	data, err := parseUpstreamBillingProbeResponse(reply.body)
 	if err != nil {
 		return s.persistProbeFailure(ctx, account, intervalMinutes, now, reply.status, "invalid_response", reply.retryAfter)
+	}
+	if standardSub2API {
+		previous := decodeUpstreamBillingProbeSnapshot(account.Extra)
+		if balance, unit, ok := s.fetchUsageBalance(ctx, account, now); ok {
+			data[upstreamBalanceDataKey] = balance
+			data[upstreamBalanceUnitDataKey] = unit
+			data[upstreamBalanceObservedAtDataKey] = now.UTC().Format(time.RFC3339Nano)
+		} else if previous != nil {
+			for _, key := range []string{upstreamBalanceDataKey, upstreamBalanceUnitDataKey, upstreamBalanceObservedAtDataKey} {
+				if value, exists := previous.Data[key]; exists {
+					data[key] = value
+				}
+			}
+		}
 	}
 	snapshot := &UpstreamBillingProbeSnapshot{
 		Status:        UpstreamBillingProbeStatusOK,

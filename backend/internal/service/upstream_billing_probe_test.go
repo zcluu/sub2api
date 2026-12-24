@@ -168,6 +168,13 @@ type upstreamBillingProbeHTTPStub struct {
 }
 
 func (u *upstreamBillingProbeHTTPStub) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
+	if req != nil && req.URL != nil && strings.HasSuffix(req.URL.Path, "/v1/usage") {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"mode":"unrestricted","balance":12.5,"remaining":12.5,"unit":"USD"}`)),
+		}, nil
+	}
 	u.calls.Add(1)
 	active := u.active.Add(1)
 	defer u.active.Add(-1)
@@ -337,10 +344,11 @@ func TestUpstreamBillingProbeSuccessPersistsSanitizedSnapshot(t *testing.T) {
 	require.Equal(t, 0.6, *account.RateMultiplier)
 	require.NotNil(t, snapshot.SyncedRateMultiplier)
 	require.Equal(t, 0.6, *snapshot.SyncedRateMultiplier)
-	require.Equal(t, "https://upstream.example/v1/sub2api/billing", upstream.lastReq.URL.String())
-	require.Equal(t, http.MethodGet, upstream.lastReq.Method)
-	require.Equal(t, "Bearer sk-sensitive", upstream.lastReq.Header.Get("Authorization"))
-	require.True(t, HTTPUpstreamRedirectsDisabled(upstream.lastReq.Context()))
+	billingReq := upstream.requests[0]
+	require.Equal(t, "https://upstream.example/v1/sub2api/billing", billingReq.URL.String())
+	require.Equal(t, http.MethodGet, billingReq.Method)
+	require.Equal(t, "Bearer sk-sensitive", billingReq.Header.Get("Authorization"))
+	require.True(t, HTTPUpstreamRedirectsDisabled(billingReq.Context()))
 
 	persisted := decodeUpstreamBillingProbeSnapshot(account.Extra)
 	require.NotNil(t, persisted)
@@ -376,7 +384,7 @@ func TestUpstreamBillingProbeAdaptiveCNUsesChatProtocolBaseURL(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
-	require.Equal(t, "https://chat-relay.example/v1/sub2api/billing", upstream.lastReq.URL.String())
+	require.Equal(t, "https://chat-relay.example/v1/sub2api/billing", upstream.requests[0].URL.String())
 }
 
 // Scenario: ollama_cloud adaptive 账号配置 api_base_urls[chat_completions] 时，
@@ -410,7 +418,7 @@ func TestUpstreamBillingProbeAdaptiveOllamaCloudUsesChatProtocolBaseURL(t *testi
 
 	require.NoError(t, err)
 	require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
-	require.Equal(t, "https://chat.example/v1/sub2api/billing", upstream.lastReq.URL.String())
+	require.Equal(t, "https://chat.example/v1/sub2api/billing", upstream.requests[0].URL.String())
 }
 
 func TestUpstreamBillingProbeSyncsResolvedRateForAllAPIKeyPlatforms(t *testing.T) {
@@ -1387,8 +1395,8 @@ func TestUpstreamBillingGroupSyncSharesOneProbeAndPreservesLocalFields(t *testin
 			snapshot, err := svc.probeScheduledAccount(context.Background(), account.ID, 30)
 			require.NoError(t, err)
 			require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
-			require.Len(t, upstream.requests, 1)
-			require.Equal(t, tt.groupSync, upstream.lastReq.URL.Query().Get("include") == "group")
+			require.Len(t, upstream.requests, 2)
+			require.Equal(t, tt.groupSync, upstream.requests[0].URL.Query().Get("include") == "group")
 			require.Equal(t, tt.wantName, account.Name)
 			require.Equal(t, tt.wantNotes, *account.Notes)
 			require.Equal(t, tt.wantRate, *account.RateMultiplier)
@@ -1407,4 +1415,136 @@ func TestUpstreamBillingGroupInfoNeverReturnsTextPostgresRejects(t *testing.T) {
 	}
 	got := upstreamBillingGroupInfo([]byte(`{"group_name":"  标准组 🚀 ","group_description":"支持推理模型\r\n第二行"}`))
 	require.Equal(t, BillingGroupInfo{Name: "标准组 🚀", Description: "支持推理模型\r\n第二行"}, got)
+}
+
+func newUpstreamProbeHTTPResponse(body string, status int) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func TestUpstreamBillingProbeFetchesSub2APIUsageBalance(t *testing.T) {
+	account := &Account{
+		ID:          60,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Concurrency: 1,
+		Credentials: map[string]any{"api_key": "sk-balance", "base_url": "https://upstream.example"},
+		Extra:       map[string]any{UpstreamBillingProbeEnabledExtraKey: true},
+	}
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		newUpstreamProbeHTTPResponse(`{
+			"object":"sub2api.key_billing","schema_version":1,"billing_scope":"token",
+			"group_rate_multiplier":0.8,"resolved_rate_multiplier":0.8,
+			"peak_rate_enabled":false,"effective_rate_multiplier":0.8,
+			"observed_at":"2026-07-13T01:00:00Z"
+		}`, http.StatusOK),
+		newUpstreamProbeHTTPResponse(`{"mode":"unrestricted","balance":12.34,"remaining":12.34,"unit":"usd"}`, http.StatusOK),
+	}}
+	svc := newUpstreamBillingProbeTestService(repo, upstream, &upstreamBillingProbeSettingRepo{})
+	fixedNow := time.Date(2026, time.July, 13, 2, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return fixedNow }
+
+	snapshot, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
+	require.Equal(t, 12.34, snapshot.Data[upstreamBalanceDataKey])
+	require.Equal(t, "USD", snapshot.Data[upstreamBalanceUnitDataKey])
+	require.Equal(t, fixedNow.Format(time.RFC3339Nano), snapshot.Data[upstreamBalanceObservedAtDataKey])
+	require.Len(t, upstream.requests, 2)
+	require.Equal(t, "https://upstream.example/v1/usage", upstream.requests[1].URL.String())
+	require.Equal(t, "Bearer sk-balance", upstream.requests[1].Header.Get("Authorization"))
+	require.True(t, HTTPUpstreamRedirectsDisabled(upstream.requests[1].Context()))
+}
+
+func TestUpstreamBillingProbeFallsBackToRemainingBalance(t *testing.T) {
+	account := &Account{
+		ID:          61,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Concurrency: 1,
+		Credentials: map[string]any{"api_key": "sk-balance", "base_url": "https://upstream.example"},
+		Extra:       map[string]any{UpstreamBillingProbeEnabledExtraKey: true},
+	}
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		newUpstreamProbeHTTPResponse(`{
+			"object":"sub2api.key_billing","schema_version":1,"billing_scope":"token",
+			"group_rate_multiplier":0.8,"resolved_rate_multiplier":0.8,
+			"peak_rate_enabled":false,"effective_rate_multiplier":0.8,
+			"observed_at":"2026-07-13T01:00:00Z"
+		}`, http.StatusOK),
+		newUpstreamProbeHTTPResponse(`{"mode":"quota_limited","remaining":7.5,"unit":"USD"}`, http.StatusOK),
+	}}
+	svc := newUpstreamBillingProbeTestService(repo, upstream, &upstreamBillingProbeSettingRepo{})
+
+	snapshot, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.Equal(t, 7.5, snapshot.Data[upstreamBalanceDataKey])
+}
+
+func TestUpstreamBillingProbePreservesPreviousBalanceWhenUsageFails(t *testing.T) {
+	account := &Account{
+		ID:          62,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Concurrency: 1,
+		Credentials: map[string]any{"api_key": "sk-balance", "base_url": "https://upstream.example"},
+		Extra:       map[string]any{UpstreamBillingProbeEnabledExtraKey: true},
+	}
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	billingBody := `{
+		"object":"sub2api.key_billing","schema_version":1,"billing_scope":"token",
+		"group_rate_multiplier":0.8,"resolved_rate_multiplier":0.8,
+		"peak_rate_enabled":false,"effective_rate_multiplier":0.8,
+		"observed_at":"2026-07-13T01:00:00Z"
+	}`
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		newUpstreamProbeHTTPResponse(billingBody, http.StatusOK),
+		newUpstreamProbeHTTPResponse(`{"mode":"unrestricted","balance":5,"unit":"USD"}`, http.StatusOK),
+		newUpstreamProbeHTTPResponse(billingBody, http.StatusOK),
+		newUpstreamProbeHTTPResponse(`upstream error`, http.StatusInternalServerError),
+	}}
+	svc := newUpstreamBillingProbeTestService(repo, upstream, &upstreamBillingProbeSettingRepo{})
+	firstNow := time.Date(2026, time.July, 13, 2, 0, 0, 0, time.UTC)
+	now := firstNow
+	svc.now = func() time.Time { return now }
+
+	first, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.Equal(t, 5.0, first.Data[upstreamBalanceDataKey])
+	require.Equal(t, firstNow.Format(time.RFC3339Nano), first.Data[upstreamBalanceObservedAtDataKey])
+
+	now = firstNow.Add(time.Hour)
+	second, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.Equal(t, UpstreamBillingProbeStatusOK, second.Status)
+	require.Equal(t, 5.0, second.Data[upstreamBalanceDataKey])
+	require.Equal(t, firstNow.Format(time.RFC3339Nano), second.Data[upstreamBalanceObservedAtDataKey])
+}
+
+func TestUpstreamBillingProbeUnsupportedDoesNotRequestUsageBalance(t *testing.T) {
+	account := &Account{
+		ID:          63,
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeAPIKey,
+		Status:      StatusActive,
+		Concurrency: 1,
+		Credentials: map[string]any{"api_key": "sk-balance", "base_url": "https://upstream.example"},
+	}
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	upstream := &httpUpstreamRecorder{resp: newUpstreamProbeHTTPResponse(`not found`, http.StatusNotFound)}
+	svc := newUpstreamBillingProbeTestService(repo, upstream, &upstreamBillingProbeSettingRepo{})
+
+	snapshot, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.Equal(t, UpstreamBillingProbeStatusUnsupported, snapshot.Status)
+	require.Len(t, upstream.requests, 1)
+	require.Equal(t, "https://upstream.example/v1/sub2api/billing", upstream.requests[0].URL.String())
 }
