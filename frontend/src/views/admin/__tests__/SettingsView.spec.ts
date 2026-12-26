@@ -1521,6 +1521,7 @@ describe("admin SettingsView payment visible method controls", () => {
       enabled: false,
       interval_minutes: 45,
       dingtalk_webhook_url: "https://oapi.dingtalk.com/robot/send?access_token=test",
+      dingtalk_webhook_secret: "SECtest",
       balance_alert_threshold: 5,
     });
 
@@ -1543,6 +1544,12 @@ describe("admin SettingsView payment visible method controls", () => {
     ).toBe("https://oapi.dingtalk.com/robot/send?access_token=test");
     expect(
       (
+        card.get('[data-testid="upstream-billing-probe-dingtalk-secret"]')
+          .element as HTMLInputElement
+      ).value,
+    ).toBe("SECtest");
+    expect(
+      (
         card.get('[data-testid="upstream-billing-probe-balance-threshold"]')
           .element as HTMLInputElement
       ).value,
@@ -1551,6 +1558,9 @@ describe("admin SettingsView payment visible method controls", () => {
     await card.get('[data-testid="upstream-billing-probe-enabled"]').setValue(true);
     await card.get('[data-testid="upstream-billing-probe-interval"]').setValue(60);
     await card.get('[data-testid="upstream-billing-probe-dingtalk"]').setValue("");
+    await card
+      .get('[data-testid="upstream-billing-probe-dingtalk-secret"]')
+      .setValue("SECnext");
     await card
       .get('[data-testid="upstream-billing-probe-balance-threshold"]')
       .setValue(10);
@@ -1561,6 +1571,7 @@ describe("admin SettingsView payment visible method controls", () => {
       enabled: true,
       interval_minutes: 60,
       dingtalk_webhook_url: "",
+      dingtalk_webhook_secret: "SECnext",
       balance_alert_threshold: 10,
     });
     expect(showSuccess).toHaveBeenCalledWith("上游倍率自动探测设置已保存");

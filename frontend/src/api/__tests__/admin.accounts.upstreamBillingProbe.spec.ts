@@ -33,6 +33,7 @@ describe('admin account upstream billing probe API', () => {
       enabled: true,
       interval_minutes: 30,
       dingtalk_webhook_url: '',
+      dingtalk_webhook_secret: '',
       balance_alert_threshold: 0
     }
     get.mockResolvedValueOnce({ data: settings })

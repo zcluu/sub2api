@@ -2,14 +2,20 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/stretchr/testify/require"
@@ -78,19 +84,39 @@ func newBalanceAlertTestAccount(balance string) *Account {
 func newBalanceAlertSettingRepo(webhookURL string, threshold float64) *upstreamBillingProbeSettingRepo {
 	return &upstreamBillingProbeSettingRepo{values: map[string]string{
 		SettingKeyUpstreamBillingProbeSettings: fmt.Sprintf(
-			`{"enabled":true,"interval_minutes":30,"dingtalk_webhook_url":%q,"balance_alert_threshold":%v}`,
+			`{"enabled":true,"interval_minutes":30,"dingtalk_webhook_url":%q,"dingtalk_webhook_secret":"SECtest","balance_alert_threshold":%v}`,
 			webhookURL, threshold,
 		),
 	}}
 }
 
+func TestSignDingTalkWebhookURL(t *testing.T) {
+	fixed := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	signed, err := signDingTalkWebhookURL("https://oapi.dingtalk.com/robot/send?access_token=abc", "SECtest", fixed)
+	require.NoError(t, err)
+	parsed, err := url.Parse(signed)
+	require.NoError(t, err)
+	require.Equal(t, "abc", parsed.Query().Get("access_token"))
+	timestamp := strconv.FormatInt(fixed.UnixMilli(), 10)
+	require.Equal(t, timestamp, parsed.Query().Get("timestamp"))
+	mac := hmac.New(sha256.New, []byte("SECtest"))
+	_, _ = mac.Write([]byte(timestamp + "\nSECtest"))
+	require.Equal(t, base64.StdEncoding.EncodeToString(mac.Sum(nil)), parsed.Query().Get("sign"))
+
+	unsigned, err := signDingTalkWebhookURL("https://oapi.dingtalk.com/robot/send?access_token=abc", "  ", fixed)
+	require.NoError(t, err)
+	require.Equal(t, "https://oapi.dingtalk.com/robot/send?access_token=abc", unsigned)
+}
+
 func TestUpstreamBalanceAlertSendsDingTalkAndDeduplicates(t *testing.T) {
 	var mu sync.Mutex
 	var bodies []string
+	var queries []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		bodies = append(bodies, string(body))
+		queries = append(queries, r.URL.RawQuery)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
@@ -110,6 +136,7 @@ func TestUpstreamBalanceAlertSendsDingTalkAndDeduplicates(t *testing.T) {
 
 	mu.Lock()
 	require.Len(t, bodies, 1)
+	require.Len(t, queries, 1)
 	var payload struct {
 		MsgType string `json:"msgtype"`
 		Text    struct {
@@ -118,6 +145,10 @@ func TestUpstreamBalanceAlertSendsDingTalkAndDeduplicates(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(bodies[0]), &payload))
 	mu.Unlock()
+	query, err := url.ParseQuery(queries[0])
+	require.NoError(t, err)
+	require.NotEmpty(t, query.Get("timestamp"))
+	require.NotEmpty(t, query.Get("sign"))
 	require.Equal(t, "text", payload.MsgType)
 	require.Contains(t, payload.Text.Content, "主账号")
 	require.Contains(t, payload.Text.Content, "$12.50")

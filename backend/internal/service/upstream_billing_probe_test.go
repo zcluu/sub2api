@@ -276,6 +276,7 @@ func TestUpstreamBillingProbeSettingsDefaultsAndValidation(t *testing.T) {
 		Enabled:               false,
 		IntervalMinutes:       60,
 		DingTalkWebhookURL:    " https://oapi.dingtalk.com/robot/send?access_token=test ",
+		DingTalkWebhookSecret: " SECtest ",
 		BalanceAlertThreshold: 5,
 	})
 	require.NoError(t, err)
@@ -284,6 +285,7 @@ func TestUpstreamBillingProbeSettingsDefaultsAndValidation(t *testing.T) {
 	require.False(t, settings.Enabled)
 	require.Equal(t, 60, settings.IntervalMinutes)
 	require.Equal(t, "https://oapi.dingtalk.com/robot/send?access_token=test", settings.DingTalkWebhookURL)
+	require.Equal(t, "SECtest", settings.DingTalkWebhookSecret)
 	require.Equal(t, 5.0, settings.BalanceAlertThreshold)
 
 	repo.values[SettingKeyUpstreamBillingProbeSettings] = `{"interval_minutes":45}`

@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -106,6 +109,7 @@ type UpstreamBillingProbeSettings struct {
 	Enabled               bool    `json:"enabled"`
 	IntervalMinutes       int     `json:"interval_minutes"`
 	DingTalkWebhookURL    string  `json:"dingtalk_webhook_url"`
+	DingTalkWebhookSecret string  `json:"dingtalk_webhook_secret"`
 	BalanceAlertThreshold float64 `json:"balance_alert_threshold"`
 }
 
@@ -230,6 +234,7 @@ func (s *SettingService) SetUpstreamBillingProbeSettings(ctx context.Context, se
 			return infraerrors.BadRequest("INVALID_DINGTALK_WEBHOOK_URL", "dingtalk_webhook_url must be a valid http(s) URL")
 		}
 	}
+	settings.DingTalkWebhookSecret = strings.TrimSpace(settings.DingTalkWebhookSecret)
 	if settings.BalanceAlertThreshold < 0 || math.IsNaN(settings.BalanceAlertThreshold) || math.IsInf(settings.BalanceAlertThreshold, 0) {
 		return infraerrors.BadRequest("INVALID_BALANCE_ALERT_THRESHOLD", "balance_alert_threshold must be a non-negative number")
 	}
@@ -881,7 +886,7 @@ func (s *UpstreamBillingProbeService) evaluateUpstreamBalanceAlert(
 	if rawUnit, ok := data[upstreamBalanceUnitDataKey].(string); ok && strings.TrimSpace(rawUnit) != "" {
 		unit = strings.TrimSpace(rawUnit)
 	}
-	if err := s.sendDingTalkBalanceAlert(ctx, webhookURL, account, balance, threshold, unit); err != nil {
+	if err := s.sendDingTalkBalanceAlert(ctx, webhookURL, strings.TrimSpace(settings.DingTalkWebhookSecret), account, balance, threshold, unit); err != nil {
 		slog.Warn("upstream_balance_alert_failed",
 			"source", "upstream_billing_probe",
 			"account_id", account.ID,
@@ -899,6 +904,7 @@ func (s *UpstreamBillingProbeService) evaluateUpstreamBalanceAlert(
 func (s *UpstreamBillingProbeService) sendDingTalkBalanceAlert(
 	ctx context.Context,
 	webhookURL string,
+	webhookSecret string,
 	account *Account,
 	balance, threshold float64,
 	unit string,
@@ -921,9 +927,13 @@ func (s *UpstreamBillingProbeService) sendDingTalkBalanceAlert(
 	if err != nil {
 		return err
 	}
+	signedURL, err := signDingTalkWebhookURL(webhookURL, webhookSecret, s.currentTime())
+	if err != nil {
+		return err
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, upstreamBalanceAlertTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, webhookURL, strings.NewReader(string(payload)))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, signedURL, strings.NewReader(string(payload)))
 	if err != nil {
 		return err
 	}
@@ -949,6 +959,29 @@ func (s *UpstreamBillingProbeService) sendDingTalkBalanceAlert(
 		return fmt.Errorf("dingtalk webhook error %d: %s", reply.ErrCode, reply.ErrMsg)
 	}
 	return nil
+}
+
+// signDingTalkWebhookURL appends DingTalk's timestamp/sign query parameters
+// when the robot uses the "加签" security mode. Without a secret the URL is
+// returned unchanged.
+func signDingTalkWebhookURL(webhookURL, secret string, now time.Time) (string, error) {
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		return webhookURL, nil
+	}
+	parsed, err := url.Parse(webhookURL)
+	if err != nil {
+		return "", err
+	}
+	timestamp := strconv.FormatInt(now.UnixMilli(), 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(timestamp + "\n" + secret))
+	sign := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	query := parsed.Query()
+	query.Set("timestamp", timestamp)
+	query.Set("sign", sign)
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
 }
 
 func formatUpstreamBalanceAmount(value float64, unit string) string {

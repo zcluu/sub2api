@@ -4802,6 +4802,27 @@
                     <div>
                       <label
                         class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        for="upstream-billing-probe-dingtalk-secret"
+                      >
+                        {{ t("admin.settings.upstreamBillingProbe.dingtalkWebhookSecret") }}
+                      </label>
+                      <input
+                        id="upstream-billing-probe-dingtalk-secret"
+                        v-model.trim="upstreamBillingProbeForm.dingtalk_webhook_secret"
+                        type="password"
+                        autocomplete="off"
+                        class="input w-full"
+                        placeholder="SEC..."
+                        data-testid="upstream-billing-probe-dingtalk-secret"
+                        @keydown.enter.prevent="saveUpstreamBillingProbeSettings"
+                      />
+                      <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                        {{ t("admin.settings.upstreamBillingProbe.dingtalkWebhookSecretHint") }}
+                      </p>
+                    </div>
+                    <div>
+                      <label
+                        class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                         for="upstream-billing-probe-balance-threshold"
                       >
                         {{ t("admin.settings.upstreamBillingProbe.balanceAlertThreshold") }}
@@ -9247,6 +9268,7 @@ const upstreamBillingProbeForm = reactive({
   enabled: true,
   interval_minutes: 30,
   dingtalk_webhook_url: "",
+  dingtalk_webhook_secret: "",
   balance_alert_threshold: 0,
 });
 

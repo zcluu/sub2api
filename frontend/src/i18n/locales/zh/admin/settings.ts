@@ -498,6 +498,8 @@ export default {
         balanceAlertHint: '探测到账号上游余额低于阈值时，通过钉钉群机器人 Webhook 发送提醒；Webhook 留空或阈值设为 0 表示关闭。',
         dingtalkWebhookUrl: '钉钉机器人 Webhook',
         dingtalkWebhookUrlHint: '在钉钉群添加自定义机器人后复制 Webhook 地址。',
+        dingtalkWebhookSecret: '加签密钥（Sign）',
+        dingtalkWebhookSecretHint: '安全设置选择“加签”时填写，以 SEC 开头的密钥；留空则按未加签方式发送。',
         balanceAlertThreshold: '提醒阈值（USD）',
         balanceAlertThresholdHint: '账号余额低于该值时发送提醒；设为 0 关闭。',
         saved: '上游倍率自动探测设置已保存',
