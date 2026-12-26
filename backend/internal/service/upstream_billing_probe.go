@@ -100,10 +100,13 @@ const (
 	UpstreamBillingProbeStatusFailed      = "failed"
 )
 
-// UpstreamBillingProbeSettings controls the periodic probe runner.
+// UpstreamBillingProbeSettings controls the periodic probe runner and the
+// optional DingTalk low-balance alert.
 type UpstreamBillingProbeSettings struct {
-	Enabled         bool `json:"enabled"`
-	IntervalMinutes int  `json:"interval_minutes"`
+	Enabled               bool    `json:"enabled"`
+	IntervalMinutes       int     `json:"interval_minutes"`
+	DingTalkWebhookURL    string  `json:"dingtalk_webhook_url"`
+	BalanceAlertThreshold float64 `json:"balance_alert_threshold"`
 }
 
 // UpstreamBillingProbeSnapshot is persisted in accounts.extra. Data is kept as
@@ -220,6 +223,16 @@ func (s *SettingService) SetUpstreamBillingProbeSettings(ctx context.Context, se
 			fmt.Sprintf("interval_minutes must be between %d and %d", upstreamBillingProbeMinIntervalMinutes, upstreamBillingProbeMaxIntervalMinutes),
 		)
 	}
+	settings.DingTalkWebhookURL = strings.TrimSpace(settings.DingTalkWebhookURL)
+	if settings.DingTalkWebhookURL != "" {
+		parsed, err := url.Parse(settings.DingTalkWebhookURL)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return infraerrors.BadRequest("INVALID_DINGTALK_WEBHOOK_URL", "dingtalk_webhook_url must be a valid http(s) URL")
+		}
+	}
+	if settings.BalanceAlertThreshold < 0 || math.IsNaN(settings.BalanceAlertThreshold) || math.IsInf(settings.BalanceAlertThreshold, 0) {
+		return infraerrors.BadRequest("INVALID_BALANCE_ALERT_THRESHOLD", "balance_alert_threshold must be a non-negative number")
+	}
 	normalizeUpstreamBillingProbeSettings(settings)
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -261,6 +274,7 @@ type UpstreamBillingProbeService struct {
 	lockCache    LeaderLockCache
 	db           *sql.DB
 	instanceID   string
+	alertClient  *http.Client
 }
 
 type upstreamBillingProbeSnapshotWriter interface {
@@ -286,6 +300,7 @@ func NewUpstreamBillingProbeService(
 		probeSlots:         make(chan struct{}, upstreamBillingProbeConcurrency),
 		now:                time.Now,
 		instanceID:         uuid.NewString(),
+		alertClient:        &http.Client{Timeout: upstreamBalanceAlertTimeout},
 	}
 }
 
@@ -631,9 +646,11 @@ func (s *UpstreamBillingProbeService) SetAccountEnabled(ctx context.Context, acc
 }
 
 type upstreamBillingReply struct {
-	body       []byte
-	status     int
-	retryAfter time.Duration
+	body        []byte
+	status      int
+	retryAfter  time.Duration
+	balance     *float64
+	balanceUnit string
 }
 
 var errBillingUnsupported = errors.New("unsupported")
@@ -642,6 +659,10 @@ const (
 	upstreamBalanceDataKey           = "balance"
 	upstreamBalanceUnitDataKey       = "balance_unit"
 	upstreamBalanceObservedAtDataKey = "balance_observed_at"
+
+	upstreamBalanceAlertBelowDataKey     = "balance_alert_below"
+	upstreamBalanceAlertThresholdDataKey = "balance_alert_threshold"
+	upstreamBalanceAlertTimeout          = 10 * time.Second
 )
 
 func (s *UpstreamBillingProbeService) fetchAPIKeyUpstreamJSON(
@@ -797,6 +818,146 @@ func sanitizeBalanceUnit(raw string) string {
 	return unit
 }
 
+func setUpstreamBalanceData(data map[string]any, balance float64, unit string, observedAt time.Time) {
+	if data == nil {
+		return
+	}
+	data[upstreamBalanceDataKey] = balance
+	data[upstreamBalanceUnitDataKey] = sanitizeBalanceUnit(unit)
+	data[upstreamBalanceObservedAtDataKey] = observedAt.UTC().Format(time.RFC3339Nano)
+}
+
+func copyUpstreamBalanceData(data map[string]any, previous *UpstreamBillingProbeSnapshot) {
+	if data == nil || previous == nil {
+		return
+	}
+	for _, key := range []string{upstreamBalanceDataKey, upstreamBalanceUnitDataKey, upstreamBalanceObservedAtDataKey} {
+		if value, exists := previous.Data[key]; exists {
+			data[key] = value
+		}
+	}
+}
+
+func (s *UpstreamBillingProbeService) evaluateUpstreamBalanceAlert(
+	ctx context.Context,
+	account *Account,
+	data map[string]any,
+	previous *UpstreamBillingProbeSnapshot,
+	settings *UpstreamBillingProbeSettings,
+) {
+	if account == nil || data == nil || settings == nil {
+		return
+	}
+	clearAlert := func() {
+		delete(data, upstreamBalanceAlertBelowDataKey)
+		delete(data, upstreamBalanceAlertThresholdDataKey)
+	}
+	webhookURL := strings.TrimSpace(settings.DingTalkWebhookURL)
+	threshold := settings.BalanceAlertThreshold
+	if webhookURL == "" || threshold <= 0 {
+		clearAlert()
+		return
+	}
+	balance, ok := resolveAccountExtraNumber(data, upstreamBalanceDataKey)
+	if !ok || math.IsNaN(balance) || math.IsInf(balance, 0) {
+		return
+	}
+	if balance >= threshold {
+		clearAlert()
+		return
+	}
+	alreadyAlerted := false
+	if previous != nil {
+		below, _ := previous.Data[upstreamBalanceAlertBelowDataKey].(bool)
+		previousThreshold, hasThreshold := resolveAccountExtraNumber(previous.Data, upstreamBalanceAlertThresholdDataKey)
+		alreadyAlerted = below && hasThreshold && previousThreshold == threshold
+	}
+	if alreadyAlerted {
+		data[upstreamBalanceAlertBelowDataKey] = true
+		data[upstreamBalanceAlertThresholdDataKey] = threshold
+		return
+	}
+	unit := "USD"
+	if rawUnit, ok := data[upstreamBalanceUnitDataKey].(string); ok && strings.TrimSpace(rawUnit) != "" {
+		unit = strings.TrimSpace(rawUnit)
+	}
+	if err := s.sendDingTalkBalanceAlert(ctx, webhookURL, account, balance, threshold, unit); err != nil {
+		slog.Warn("upstream_balance_alert_failed",
+			"source", "upstream_billing_probe",
+			"account_id", account.ID,
+			"balance", balance,
+			"threshold", threshold,
+			"error", err.Error(),
+		)
+		clearAlert()
+		return
+	}
+	data[upstreamBalanceAlertBelowDataKey] = true
+	data[upstreamBalanceAlertThresholdDataKey] = threshold
+}
+
+func (s *UpstreamBillingProbeService) sendDingTalkBalanceAlert(
+	ctx context.Context,
+	webhookURL string,
+	account *Account,
+	balance, threshold float64,
+	unit string,
+) error {
+	accountName := strings.TrimSpace(account.Name)
+	if accountName == "" {
+		accountName = fmt.Sprintf("#%d", account.ID)
+	}
+	content := fmt.Sprintf(
+		"【余额不足提醒】账号「%s」(ID: %d) 余额仅剩 %s，低于阈值 %s，请及时充值。",
+		accountName,
+		account.ID,
+		formatUpstreamBalanceAmount(balance, unit),
+		formatUpstreamBalanceAmount(threshold, unit),
+	)
+	payload, err := json.Marshal(map[string]any{
+		"msgtype": "text",
+		"text":    map[string]string{"content": content},
+	})
+	if err != nil {
+		return err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, upstreamBalanceAlertTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, webhookURL, strings.NewReader(string(payload)))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := s.alertClient
+	if client == nil {
+		client = &http.Client{Timeout: upstreamBalanceAlertTimeout}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("dingtalk webhook returned status %d", resp.StatusCode)
+	}
+	var reply struct {
+		ErrCode int    `json:"errcode"`
+		ErrMsg  string `json:"errmsg"`
+	}
+	if json.Unmarshal(body, &reply) == nil && reply.ErrCode != 0 {
+		return fmt.Errorf("dingtalk webhook error %d: %s", reply.ErrCode, reply.ErrMsg)
+	}
+	return nil
+}
+
+func formatUpstreamBalanceAmount(value float64, unit string) string {
+	if unit == "" || strings.EqualFold(unit, "USD") {
+		return fmt.Sprintf("$%.2f", value)
+	}
+	return fmt.Sprintf("%.2f %s", value, unit)
+}
+
 // PreviewGroup fetches only the display text for the account editor. It does not persist probe results.
 func (s *UpstreamBillingProbeService) PreviewGroup(ctx context.Context, account *Account) (*BillingGroupInfo, error) {
 	// Older Antigravity relays store the same static credentials under type "upstream".
@@ -907,19 +1068,22 @@ func (s *UpstreamBillingProbeService) probeLoadedAccount(ctx context.Context, ac
 	if err != nil {
 		return s.persistProbeFailure(ctx, account, intervalMinutes, now, reply.status, "invalid_response", reply.retryAfter)
 	}
+	previous := decodeUpstreamBillingProbeSnapshot(account.Extra)
 	if standardSub2API {
-		previous := decodeUpstreamBillingProbeSnapshot(account.Extra)
 		if balance, unit, ok := s.fetchUsageBalance(ctx, account, now); ok {
-			data[upstreamBalanceDataKey] = balance
-			data[upstreamBalanceUnitDataKey] = unit
-			data[upstreamBalanceObservedAtDataKey] = now.UTC().Format(time.RFC3339Nano)
-		} else if previous != nil {
-			for _, key := range []string{upstreamBalanceDataKey, upstreamBalanceUnitDataKey, upstreamBalanceObservedAtDataKey} {
-				if value, exists := previous.Data[key]; exists {
-					data[key] = value
-				}
-			}
+			setUpstreamBalanceData(data, balance, unit, now)
+		} else {
+			copyUpstreamBalanceData(data, previous)
 		}
+	} else if isXcpcaiUpstreamAccount(account) {
+		if reply.balance != nil {
+			setUpstreamBalanceData(data, *reply.balance, reply.balanceUnit, now)
+		} else {
+			copyUpstreamBalanceData(data, previous)
+		}
+	}
+	if settings, settingsErr := s.getSettings(ctx); settingsErr == nil {
+		s.evaluateUpstreamBalanceAlert(ctx, account, data, previous, settings)
 	}
 	snapshot := &UpstreamBillingProbeSnapshot{
 		Status:        UpstreamBillingProbeStatusOK,

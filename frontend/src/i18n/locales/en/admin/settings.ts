@@ -501,6 +501,12 @@ export default {
         enabledHint: 'When enabled, scheduled detection runs only for accounts that also enable automatic detection. Disabling stops all scheduled detection; manual detection remains available.',
         intervalMinutes: 'Detection interval (minutes)',
         intervalHint: 'Range: 5–1440 minutes. A successful result remains valid for two detection intervals.',
+        balanceAlertTitle: 'Low balance alert (DingTalk)',
+        balanceAlertHint: 'Send a DingTalk group robot webhook message when an account upstream balance falls below the threshold. Leave the webhook empty or set the threshold to 0 to disable.',
+        dingtalkWebhookUrl: 'DingTalk robot webhook',
+        dingtalkWebhookUrlHint: 'Add a custom robot to a DingTalk group and copy its webhook URL.',
+        balanceAlertThreshold: 'Alert threshold (USD)',
+        balanceAlertThresholdHint: 'Send an alert when the account balance is below this value; set to 0 to disable.',
         saved: 'Upstream rate auto detection settings saved',
         saveFailed: 'Failed to save upstream rate auto detection settings'
       },

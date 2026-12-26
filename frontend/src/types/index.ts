@@ -1136,6 +1136,8 @@ export interface UpstreamBillingProbeSnapshot {
 export interface UpstreamBillingProbeSettings {
   enabled: boolean
   interval_minutes: number
+  dingtalk_webhook_url: string
+  balance_alert_threshold: number
 }
 
 export interface UpstreamBillingProbeResult {

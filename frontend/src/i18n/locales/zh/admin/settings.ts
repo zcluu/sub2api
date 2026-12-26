@@ -494,6 +494,12 @@ export default {
         enabledHint: '开启后，仅对账号自身已启用自动检测的账号执行定时探测；关闭后停止所有定时探测，手动探测不受影响。',
         intervalMinutes: '探测周期（分钟）',
         intervalHint: '范围 5–1440 分钟。成功探测结果的有效期为两个探测周期。',
+        balanceAlertTitle: '余额不足提醒（钉钉）',
+        balanceAlertHint: '探测到账号上游余额低于阈值时，通过钉钉群机器人 Webhook 发送提醒；Webhook 留空或阈值设为 0 表示关闭。',
+        dingtalkWebhookUrl: '钉钉机器人 Webhook',
+        dingtalkWebhookUrlHint: '在钉钉群添加自定义机器人后复制 Webhook 地址。',
+        balanceAlertThreshold: '提醒阈值（USD）',
+        balanceAlertThresholdHint: '账号余额低于该值时发送提醒；设为 0 关闭。',
         saved: '上游倍率自动探测设置已保存',
         saveFailed: '保存上游倍率自动探测设置失败'
       },

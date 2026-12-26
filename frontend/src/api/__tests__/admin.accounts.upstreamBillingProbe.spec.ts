@@ -29,7 +29,12 @@ describe('admin account upstream billing probe API', () => {
   })
 
   it('reads and updates global settings', async () => {
-    const settings = { enabled: true, interval_minutes: 30 }
+    const settings = {
+      enabled: true,
+      interval_minutes: 30,
+      dingtalk_webhook_url: '',
+      balance_alert_threshold: 0
+    }
     get.mockResolvedValueOnce({ data: settings })
     put.mockResolvedValueOnce({ data: settings })
 

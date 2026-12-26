@@ -1520,6 +1520,8 @@ describe("admin SettingsView payment visible method controls", () => {
     getUpstreamBillingProbeSettings.mockResolvedValueOnce({
       enabled: false,
       interval_minutes: 45,
+      dingtalk_webhook_url: "https://oapi.dingtalk.com/robot/send?access_token=test",
+      balance_alert_threshold: 5,
     });
 
     const wrapper = mountView();
@@ -1535,15 +1537,31 @@ describe("admin SettingsView payment visible method controls", () => {
         .checked,
     ).toBe(false);
     expect(card.find('[data-testid="upstream-billing-probe-interval"]').exists()).toBe(false);
+    expect(
+      (card.get('[data-testid="upstream-billing-probe-dingtalk"]').element as HTMLInputElement)
+        .value,
+    ).toBe("https://oapi.dingtalk.com/robot/send?access_token=test");
+    expect(
+      (
+        card.get('[data-testid="upstream-billing-probe-balance-threshold"]')
+          .element as HTMLInputElement
+      ).value,
+    ).toBe("5");
 
     await card.get('[data-testid="upstream-billing-probe-enabled"]').setValue(true);
     await card.get('[data-testid="upstream-billing-probe-interval"]').setValue(60);
+    await card.get('[data-testid="upstream-billing-probe-dingtalk"]').setValue("");
+    await card
+      .get('[data-testid="upstream-billing-probe-balance-threshold"]')
+      .setValue(10);
     await card.get('[data-testid="upstream-billing-probe-save"]').trigger("click");
     await flushPromises();
 
     expect(updateUpstreamBillingProbeSettings).toHaveBeenCalledWith({
       enabled: true,
       interval_minutes: 60,
+      dingtalk_webhook_url: "",
+      balance_alert_threshold: 10,
     });
     expect(showSuccess).toHaveBeenCalledWith("上游倍率自动探测设置已保存");
   });

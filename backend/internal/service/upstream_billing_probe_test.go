@@ -257,14 +257,34 @@ func TestUpstreamBillingProbeSettingsDefaultsAndValidation(t *testing.T) {
 	require.Contains(t, err.Error(), "interval_minutes must be between 5 and 1440")
 
 	err = settingsService.SetUpstreamBillingProbeSettings(context.Background(), &UpstreamBillingProbeSettings{
-		Enabled:         false,
-		IntervalMinutes: 60,
+		Enabled:               false,
+		IntervalMinutes:       60,
+		DingTalkWebhookURL:    "not-a-url",
+		BalanceAlertThreshold: 5,
+	})
+	require.ErrorContains(t, err, "dingtalk_webhook_url must be a valid http(s) URL")
+
+	err = settingsService.SetUpstreamBillingProbeSettings(context.Background(), &UpstreamBillingProbeSettings{
+		Enabled:               false,
+		IntervalMinutes:       60,
+		DingTalkWebhookURL:    "https://oapi.dingtalk.com/robot/send?access_token=test",
+		BalanceAlertThreshold: -1,
+	})
+	require.ErrorContains(t, err, "balance_alert_threshold must be a non-negative number")
+
+	err = settingsService.SetUpstreamBillingProbeSettings(context.Background(), &UpstreamBillingProbeSettings{
+		Enabled:               false,
+		IntervalMinutes:       60,
+		DingTalkWebhookURL:    " https://oapi.dingtalk.com/robot/send?access_token=test ",
+		BalanceAlertThreshold: 5,
 	})
 	require.NoError(t, err)
 	settings, err = settingsService.GetUpstreamBillingProbeSettings(context.Background())
 	require.NoError(t, err)
 	require.False(t, settings.Enabled)
 	require.Equal(t, 60, settings.IntervalMinutes)
+	require.Equal(t, "https://oapi.dingtalk.com/robot/send?access_token=test", settings.DingTalkWebhookURL)
+	require.Equal(t, 5.0, settings.BalanceAlertThreshold)
 
 	repo.values[SettingKeyUpstreamBillingProbeSettings] = `{"interval_minutes":45}`
 	settings, err = settingsService.GetUpstreamBillingProbeSettings(context.Background())

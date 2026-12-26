@@ -190,32 +190,39 @@ func (s *UpstreamBillingProbeService) doUpstreamDashboardGet(
 	return body, nil
 }
 
-// ListXcpcaiModelRatios reads the xcpcai portal summary and computes each
-// model's multiplier against sub2api's deterministic built-in pricing.
-func (s *UpstreamBillingProbeService) ListXcpcaiModelRatios(ctx context.Context, account *Account) ([]XcpcaiModelRatioInfo, error) {
+// fetchXcpcaiSummary reads the portal summary once and returns both the
+// computed model ratios and the account's USD balance.
+func (s *UpstreamBillingProbeService) fetchXcpcaiSummary(ctx context.Context, account *Account) ([]XcpcaiModelRatioInfo, *float64, error) {
 	if account == nil || account.Type != AccountTypeAPIKey {
-		return nil, ErrXcpcaiUpstreamIncomplete
+		return nil, nil, ErrXcpcaiUpstreamIncomplete
 	}
 	portalToken := strings.TrimSpace(account.GetCredential(XcpcaiPortalTokenCredentialKey))
 	if portalToken == "" {
-		return nil, ErrXcpcaiUpstreamIncomplete
+		return nil, nil, ErrXcpcaiUpstreamIncomplete
 	}
 	baseURL := strings.TrimSpace(account.GetCredential("base_url"))
 	if !IsXcpcaiBaseURL(baseURL) {
-		return nil, errors.New("invalid_base_url")
+		return nil, nil, errors.New("invalid_base_url")
 	}
 	body, err := s.doUpstreamDashboardGet(ctx, account, xcpcaiSummaryURL, map[string]string{
 		"Authorization": "Bearer " + portalToken,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	models := gjson.GetBytes(body, "availableModels")
 	if !models.Exists() || !models.IsArray() {
-		return nil, errors.New("invalid_summary_response")
+		return nil, nil, errors.New("invalid_summary_response")
 	}
 	if s.pricingService == nil {
-		return nil, errors.New("pricing_unavailable")
+		return nil, nil, errors.New("pricing_unavailable")
+	}
+	var balance *float64
+	if value := gjson.GetBytes(body, "account.balanceUsd"); value.Exists() && value.Type == gjson.Number {
+		parsed := value.Float()
+		if !math.IsNaN(parsed) && !math.IsInf(parsed, 0) {
+			balance = &parsed
+		}
 	}
 	results := make([]XcpcaiModelRatioInfo, 0)
 	models.ForEach(func(_, value gjson.Result) bool {
@@ -227,7 +234,14 @@ func (s *UpstreamBillingProbeService) ListXcpcaiModelRatios(ctx context.Context,
 		return true
 	})
 	sort.Slice(results, func(i, j int) bool { return results[i].ModelID < results[j].ModelID })
-	return results, nil
+	return results, balance, nil
+}
+
+// ListXcpcaiModelRatios reads the xcpcai portal summary and computes each
+// model's multiplier against sub2api's deterministic built-in pricing.
+func (s *UpstreamBillingProbeService) ListXcpcaiModelRatios(ctx context.Context, account *Account) ([]XcpcaiModelRatioInfo, error) {
+	models, _, err := s.fetchXcpcaiSummary(ctx, account)
+	return models, err
 }
 
 func computeXcpcaiModelRatio(pricing *PricingService, model gjson.Result) (XcpcaiModelRatioInfo, bool) {
@@ -314,7 +328,7 @@ func (s *UpstreamBillingProbeService) ResolveXcpcaiRateMultiplier(ctx context.Co
 // pipeline, so actual consumption keeps using accounts.rate_multiplier.
 func (s *UpstreamBillingProbeService) fetchXcpcaiBilling(ctx context.Context, account *Account, now time.Time) (upstreamBillingReply, error) {
 	var result upstreamBillingReply
-	models, err := s.ListXcpcaiModelRatios(ctx, account)
+	models, balance, err := s.fetchXcpcaiSummary(ctx, account)
 	if err != nil {
 		return result, err
 	}
@@ -340,6 +354,8 @@ func (s *UpstreamBillingProbeService) fetchXcpcaiBilling(ctx context.Context, ac
 		}
 		result.status = http.StatusOK
 		result.body = payload
+		result.balance = balance
+		result.balanceUnit = "USD"
 		return result, nil
 	}
 	return result, errors.New("selected_rate_model_unavailable")

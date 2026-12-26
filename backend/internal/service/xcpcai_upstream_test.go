@@ -54,7 +54,7 @@ func xcpcaiTestPricing() *PricingService {
 }
 
 func xcpcaiTestSummaryBody() string {
-	return `{"availableModels":[
+	return `{"account":{"balanceUsd":3.5},"availableModels":[
 		{"modelId":"gpt-6.3-astra","displayName":"gpt-6.3-astra","inputPrice":0.4,"outputPrice":2,"cachedPrice":0.02,"source":"pool"},
 		{"modelId":"gpt-6-astra","displayName":"gpt-6-astra","inputPrice":1,"outputPrice":5,"cachedPrice":0.1,"source":"pool"},
 		{"modelId":"mismatch-model","displayName":"mismatch-model","inputPrice":0.4,"outputPrice":9,"source":"pool"},
@@ -155,6 +155,37 @@ func TestXcpcaiProbeSynthesizesBillingAndSyncsRate(t *testing.T) {
 
 	require.Len(t, stub.requests, 1)
 	require.Equal(t, "https://xcpcai.com/api/portal/gateway/summary", stub.requests[0].URL.String())
+}
+
+func TestXcpcaiProbeStoresBalanceUsd(t *testing.T) {
+	stub := &xcpcaiSummaryHTTPStub{body: xcpcaiTestSummaryBody()}
+	account := xcpcaiTestAccount()
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	svc := newXcpcaiTestProbeService(repo, stub)
+
+	snapshot, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.NotNil(t, snapshot)
+	require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
+	require.Equal(t, 3.5, snapshot.Data[upstreamBalanceDataKey])
+	require.Equal(t, "USD", snapshot.Data[upstreamBalanceUnitDataKey])
+	require.NotEmpty(t, snapshot.Data[upstreamBalanceObservedAtDataKey])
+	require.Len(t, stub.requests, 1)
+}
+
+func TestXcpcaiProbePreservesBalanceWhenBalanceUsdMissing(t *testing.T) {
+	stub := &xcpcaiSummaryHTTPStub{body: xcpcaiTestSummaryBody()}
+	account := xcpcaiTestAccount()
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	svc := newXcpcaiTestProbeService(repo, stub)
+	_, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+
+	stub.body = `{"availableModels":[{"modelId":"gpt-6.3-astra","displayName":"gpt-6.3-astra","inputPrice":0.4,"outputPrice":2,"cachedPrice":0.02,"source":"pool"}]}`
+	snapshot, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
+	require.Equal(t, 3.5, snapshot.Data[upstreamBalanceDataKey])
 }
 
 func TestXcpcaiProbeFailsWhenSelectedModelMissing(t *testing.T) {

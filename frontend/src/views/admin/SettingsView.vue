@@ -4770,6 +4770,60 @@
                 </div>
 
                 <div
+                  class="border-t border-gray-100 pt-4 dark:border-dark-700"
+                >
+                  <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+                    {{ t("admin.settings.upstreamBillingProbe.balanceAlertTitle") }}
+                  </h3>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    {{ t("admin.settings.upstreamBillingProbe.balanceAlertHint") }}
+                  </p>
+                  <div class="mt-3 space-y-4">
+                    <div>
+                      <label
+                        class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        for="upstream-billing-probe-dingtalk"
+                      >
+                        {{ t("admin.settings.upstreamBillingProbe.dingtalkWebhookUrl") }}
+                      </label>
+                      <input
+                        id="upstream-billing-probe-dingtalk"
+                        v-model.trim="upstreamBillingProbeForm.dingtalk_webhook_url"
+                        type="url"
+                        class="input w-full"
+                        placeholder="https://oapi.dingtalk.com/robot/send?access_token=..."
+                        data-testid="upstream-billing-probe-dingtalk"
+                        @keydown.enter.prevent="saveUpstreamBillingProbeSettings"
+                      />
+                      <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                        {{ t("admin.settings.upstreamBillingProbe.dingtalkWebhookUrlHint") }}
+                      </p>
+                    </div>
+                    <div>
+                      <label
+                        class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                        for="upstream-billing-probe-balance-threshold"
+                      >
+                        {{ t("admin.settings.upstreamBillingProbe.balanceAlertThreshold") }}
+                      </label>
+                      <input
+                        id="upstream-billing-probe-balance-threshold"
+                        v-model.number="upstreamBillingProbeForm.balance_alert_threshold"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        class="input w-32"
+                        data-testid="upstream-billing-probe-balance-threshold"
+                        @keydown.enter.prevent="saveUpstreamBillingProbeSettings"
+                      />
+                      <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                        {{ t("admin.settings.upstreamBillingProbe.balanceAlertThresholdHint") }}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div
                   class="flex justify-end border-t border-gray-100 pt-4 dark:border-dark-700"
                 >
                   <button
@@ -9192,6 +9246,8 @@ const upstreamBillingProbeSaving = ref(false);
 const upstreamBillingProbeForm = reactive({
   enabled: true,
   interval_minutes: 30,
+  dingtalk_webhook_url: "",
+  balance_alert_threshold: 0,
 });
 
 const ollamaCloudUsageLoading = ref(true);
@@ -12125,8 +12181,11 @@ async function loadUpstreamBillingProbeSettings() {
 async function saveUpstreamBillingProbeSettings() {
   upstreamBillingProbeSaving.value = true;
   try {
+    const threshold = Number(upstreamBillingProbeForm.balance_alert_threshold);
     const updated = await adminAPI.accounts.updateUpstreamBillingProbeSettings({
       ...upstreamBillingProbeForm,
+      balance_alert_threshold:
+        Number.isFinite(threshold) && threshold > 0 ? threshold : 0,
     });
     Object.assign(upstreamBillingProbeForm, updated);
     appStore.showSuccess(t("admin.settings.upstreamBillingProbe.saved"));
