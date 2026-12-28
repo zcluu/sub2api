@@ -2535,6 +2535,23 @@
         />
       </div>
 
+      <div
+        v-if="account?.type === 'apikey'"
+        class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
+      >
+        <div>
+          <label class="input-label mb-0">{{ t('admin.accounts.upstreamBilling.balanceAlert') }}</label>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.upstreamBilling.balanceAlertHint') }}
+          </p>
+        </div>
+        <Toggle
+          v-model="upstreamBalanceAlertEnabled"
+          data-testid="upstream-balance-alert-enabled"
+          :aria-label="t('admin.accounts.upstreamBilling.balanceAlert')"
+        />
+      </div>
+
       <OllamaCloudUsageSettings
         v-if="account?.ollama_cloud_usage?.eligible"
         :account="account"
@@ -4482,6 +4499,7 @@ function setUpstreamGroupSync(enabled: boolean) {
   if (enabled) upstreamBillingAutoProbeEnabled.value = true
 }
 const upstreamBillingAutoProbeEnabled = ref(false)
+const upstreamBalanceAlertEnabled = ref(false)
 const upstreamBillingRateSyncEnabled = ref(false)
 // ── NewAPI 上游模式 ──
 const newAPIUpstreamEnabled = ref(false)
@@ -5359,7 +5377,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
 		typeof extra?.auto_reset_credit_5h_threshold === 'number' ? extra.auto_reset_credit_5h_threshold * 100 : 100
 	autoResetCredit7dThreshold.value =
 		typeof extra?.auto_reset_credit_7d_threshold === 'number' ? extra.auto_reset_credit_7d_threshold * 100 : 100
-	upstreamBillingAutoProbeEnabled.value = extra?.upstream_billing_probe_enabled === true
+        upstreamBillingAutoProbeEnabled.value = extra?.upstream_billing_probe_enabled === true
+  upstreamBalanceAlertEnabled.value = extra?.upstream_balance_alert_enabled === true
   upstreamGroupSyncEnabled.value =
     upstreamBillingAutoProbeEnabled.value && extra?.upstream_billing_group_sync_enabled === true
   upstreamBillingRateSyncEnabled.value =
@@ -7360,6 +7379,11 @@ const handleSubmit = async () => {
       } else {
         delete newExtra.xcpcai_upstream_enabled
         delete newExtra.xcpcai_rate_model
+      }
+      if (upstreamBalanceAlertEnabled.value) {
+        newExtra.upstream_balance_alert_enabled = true
+      } else {
+        delete newExtra.upstream_balance_alert_enabled
       }
       updatePayload.extra = newExtra
     }

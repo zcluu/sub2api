@@ -502,7 +502,7 @@ export default {
         intervalMinutes: 'Detection interval (minutes)',
         intervalHint: 'Range: 5–1440 minutes. A successful result remains valid for two detection intervals.',
         balanceAlertTitle: 'Low balance alert (DingTalk)',
-        balanceAlertHint: 'Send a DingTalk group robot webhook message when an account upstream balance falls below the threshold. Leave the webhook empty or set the threshold to 0 to disable.',
+        balanceAlertHint: 'Send a DingTalk group robot webhook message when an account with low-balance alerts enabled falls below the threshold. Leave the webhook empty or set the threshold to 0 to disable.',
         dingtalkWebhookUrl: 'DingTalk robot webhook',
         dingtalkWebhookUrlHint: 'Add a custom robot to a DingTalk group and copy its webhook URL.',
         dingtalkWebhookSecret: 'Signing secret (Sign)',

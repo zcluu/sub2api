@@ -39,6 +39,7 @@ const (
 	UpstreamBillingProbeEnabledExtraKey     = "upstream_billing_probe_enabled"
 	UpstreamBillingRateSyncEnabledExtraKey  = "upstream_billing_rate_sync_enabled"
 	UpstreamBillingGroupSyncEnabledExtraKey = "upstream_billing_group_sync_enabled"
+	UpstreamBalanceAlertEnabledExtraKey     = "upstream_balance_alert_enabled"
 
 	upstreamBillingProbeDefaultIntervalMinutes = 30
 	upstreamBillingProbeMinIntervalMinutes     = 5
@@ -857,6 +858,10 @@ func (s *UpstreamBillingProbeService) evaluateUpstreamBalanceAlert(
 		delete(data, upstreamBalanceAlertBelowDataKey)
 		delete(data, upstreamBalanceAlertThresholdDataKey)
 	}
+	if !upstreamBalanceAlertEnabled(account) {
+		clearAlert()
+		return
+	}
 	webhookURL := strings.TrimSpace(settings.DingTalkWebhookURL)
 	threshold := settings.BalanceAlertThreshold
 	if webhookURL == "" || threshold <= 0 {
@@ -989,6 +994,14 @@ func formatUpstreamBalanceAmount(value float64, unit string) string {
 		return fmt.Sprintf("$%.2f", value)
 	}
 	return fmt.Sprintf("%.2f %s", value, unit)
+}
+
+func upstreamBalanceAlertEnabled(account *Account) bool {
+	if account == nil || account.Extra == nil {
+		return false
+	}
+	enabled, _ := account.Extra[UpstreamBalanceAlertEnabledExtraKey].(bool)
+	return enabled
 }
 
 // PreviewGroup fetches only the display text for the account editor. It does not persist probe results.

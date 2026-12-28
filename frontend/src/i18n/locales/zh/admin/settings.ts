@@ -495,7 +495,7 @@ export default {
         intervalMinutes: '探测周期（分钟）',
         intervalHint: '范围 5–1440 分钟。成功探测结果的有效期为两个探测周期。',
         balanceAlertTitle: '余额不足提醒（钉钉）',
-        balanceAlertHint: '探测到账号上游余额低于阈值时，通过钉钉群机器人 Webhook 发送提醒；Webhook 留空或阈值设为 0 表示关闭。',
+        balanceAlertHint: '探测到已开启“余额不足提醒”的账号上游余额低于阈值时，通过钉钉群机器人 Webhook 发送提醒；Webhook 留空或阈值设为 0 表示关闭。',
         dingtalkWebhookUrl: '钉钉机器人 Webhook',
         dingtalkWebhookUrlHint: '在钉钉群添加自定义机器人后复制 Webhook 地址。',
         dingtalkWebhookSecret: '加签密钥（Sign）',

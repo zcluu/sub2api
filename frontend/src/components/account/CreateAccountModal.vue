@@ -1361,6 +1361,19 @@
             :aria-label="t('admin.accounts.upstreamBilling.autoProbe')"
           />
         </div>
+        <div class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.upstreamBilling.balanceAlert') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.upstreamBilling.balanceAlertHint') }}
+            </p>
+          </div>
+          <Toggle
+            v-model="upstreamBalanceAlertEnabled"
+            data-testid="upstream-balance-alert-enabled-antigravity"
+            :aria-label="t('admin.accounts.upstreamBilling.balanceAlert')"
+          />
+        </div>
       </div>
 
       <!-- Vertex Service Account -->
@@ -1725,6 +1738,22 @@
             v-model="upstreamBillingAutoProbeEnabled"
             data-testid="upstream-billing-auto-probe"
             :aria-label="t('admin.accounts.upstreamBilling.autoProbe')"
+          />
+        </div>
+
+        <div
+          class="flex items-center justify-between gap-4 border-t border-gray-200 pt-4 dark:border-dark-600"
+        >
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.upstreamBilling.balanceAlert') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.upstreamBilling.balanceAlertHint') }}
+            </p>
+          </div>
+          <Toggle
+            v-model="upstreamBalanceAlertEnabled"
+            data-testid="upstream-balance-alert-enabled"
+            :aria-label="t('admin.accounts.upstreamBilling.balanceAlert')"
           />
         </div>
 
@@ -4811,6 +4840,7 @@ function setUpstreamGroupSync(enabled: boolean) {
   if (enabled) upstreamBillingAutoProbeEnabled.value = true
 }
 const upstreamBillingAutoProbeEnabled = ref(true)
+const upstreamBalanceAlertEnabled = ref(false)
 watch(upstreamBillingAutoProbeEnabled, (enabled) => {
   if (!enabled) upstreamGroupSyncEnabled.value = false
 })
@@ -6326,6 +6356,7 @@ const resetForm = () => {
   apiKeyValue.value = ''
   upstreamRequestIdHeader.value = ''
   upstreamBillingAutoProbeEnabled.value = true
+  upstreamBalanceAlertEnabled.value = false
   upstreamGroupSyncEnabled.value = false
   newAPIUpstreamEnabled.value = false
   newAPIAccessToken.value = ''
@@ -7007,6 +7038,7 @@ const handleSubmit = async () => {
     extra.xcpcai_upstream_enabled = true
     extra.xcpcai_rate_model = xcpcaiRateModel.value
   }
+  extra.upstream_balance_alert_enabled = upstreamBalanceAlertEnabled.value
 
   await doCreateAccount({
     ...form,
@@ -7076,6 +7108,12 @@ const createAccountAndFinish = async (
   }
   // Inject quota limits for apikey/bedrock/service_account accounts
   let finalExtra = withUpstreamRequestIdHeader(extra)
+  if (type === 'apikey') {
+    finalExtra = {
+      ...(finalExtra || {}),
+      upstream_balance_alert_enabled: upstreamBalanceAlertEnabled.value
+    }
+  }
   if (supportsAccountQuota(type)) {
     const quotaExtra: Record<string, unknown> = { ...(finalExtra || {}) }
     if (editQuotaLimit.value != null && editQuotaLimit.value > 0) {

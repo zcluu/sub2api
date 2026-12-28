@@ -77,6 +77,7 @@ func newBalanceAlertTestAccount(balance string) *Account {
 		},
 		Extra: map[string]any{
 			UpstreamBillingProbeEnabledExtraKey: true,
+			UpstreamBalanceAlertEnabledExtraKey: true,
 		},
 	}
 }
@@ -208,6 +209,34 @@ func TestUpstreamBalanceAlertRetriesWhenDingTalkFails(t *testing.T) {
 	require.NoError(t, err)
 	mu.Lock()
 	require.Equal(t, 2, calls)
+	mu.Unlock()
+}
+
+func TestUpstreamBalanceAlertDisabledPerAccountByDefault(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+	}))
+	defer server.Close()
+
+	upstream := &balanceAlertHTTPStub{balance: "0"}
+	account := newBalanceAlertTestAccount("0")
+	delete(account.Extra, UpstreamBalanceAlertEnabledExtraKey)
+	repo := &upstreamBillingProbeAccountRepo{accounts: map[int64]*Account{account.ID: account}}
+	svc := newUpstreamBillingProbeTestService(repo, upstream, newBalanceAlertSettingRepo(server.URL, 20))
+
+	snapshot, err := svc.ProbeAccount(context.Background(), account.ID)
+	require.NoError(t, err)
+	require.Equal(t, UpstreamBillingProbeStatusOK, snapshot.Status)
+	_, hasBelow := snapshot.Data[upstreamBalanceAlertBelowDataKey]
+	require.False(t, hasBelow)
+	mu.Lock()
+	require.Zero(t, calls)
 	mu.Unlock()
 }
 
